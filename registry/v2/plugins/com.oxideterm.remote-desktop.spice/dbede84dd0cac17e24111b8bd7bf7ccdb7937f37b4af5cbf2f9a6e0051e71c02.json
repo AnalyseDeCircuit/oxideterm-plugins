@@ -1,0 +1,191 @@
+{
+  "id": "com.oxideterm.remote-desktop.spice",
+  "name": "SPICE",
+  "description": "SPICE virtual machine consoles using OxideSpice with TLS, WebDAV folder sharing, virtual USB CD-ROM, clipboard, audio and file upload.",
+  "author": "OxideTerm",
+  "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/spice",
+  "license": "GPL-3.0-only",
+  "tags": [
+    "remote-connections"
+  ],
+  "updatedAt": "2026-11-30T18:17:17Z",
+  "listedAt": "2026-11-30T10:42:48.553Z",
+  "latestReleaseAt": "2026-11-30T18:17:17Z",
+  "version": "0.1.1",
+  "engines": {
+    "oxideterm": ">=2.4.3"
+  },
+  "minOxidetermVersion": "2.4.3",
+  "packages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-apple-darwin.zip",
+      "checksum": "sha256:3989356bc92341f1a0c470ae61e080ad50692bed99d5ebf2875fbb70f2bdaa49",
+      "size": 4116285
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-apple-darwin.zip",
+      "checksum": "sha256:7e179f0a46423816c6631a1eff05db1f2094f17fed8e8d88f9885de8dcf3ca8e",
+      "size": 4298067
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-unknown-linux-gnu.zip",
+      "checksum": "sha256:98ce0a08b88ef2236b8d7e79c8f533cc3ddd259dde3c6532107677c09fd242fd",
+      "size": 4491448
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-unknown-linux-gnu.zip",
+      "checksum": "sha256:acb6dc2b1bd1b16fff2ee3c2b453598a99f6ab6c76001807af6ae6d04254bf9a",
+      "size": 4514393
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-pc-windows-msvc.zip",
+      "checksum": "sha256:5dcb657a5433d4a5ea00d0730bd4d348b9d688c113bd850097c09996d8be23c2",
+      "size": 3835944
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-pc-windows-msvc.zip",
+      "checksum": "sha256:5bfd53cf69b50438e7083d9c5e8fe10f8633421d90c116dd177b92133a8e302a",
+      "size": 3552143
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">=2.4.3"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-apple-darwin.zip",
+          "checksum": "sha256:3989356bc92341f1a0c470ae61e080ad50692bed99d5ebf2875fbb70f2bdaa49",
+          "size": 4116285
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-apple-darwin.zip",
+          "checksum": "sha256:7e179f0a46423816c6631a1eff05db1f2094f17fed8e8d88f9885de8dcf3ca8e",
+          "size": 4298067
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:98ce0a08b88ef2236b8d7e79c8f533cc3ddd259dde3c6532107677c09fd242fd",
+          "size": 4491448
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:acb6dc2b1bd1b16fff2ee3c2b453598a99f6ab6c76001807af6ae6d04254bf9a",
+          "size": 4514393
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:5dcb657a5433d4a5ea00d0730bd4d348b9d688c113bd850097c09996d8be23c2",
+          "size": 3835944
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.1/spice-0.1.1-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:5bfd53cf69b50438e7083d9c5e8fe10f8633421d90c116dd177b92133a8e302a",
+          "size": 3552143
+        }
+      ]
+    },
+    {
+      "version": "0.1.2",
+      "engines": {
+        "oxideterm": ">=2.4.3"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-aarch64-apple-darwin.zip",
+          "checksum": "sha256:5c4c439858922b9364cc7ebc832900fcbcc17cdf783e8ea4036cd80c3bd51276",
+          "size": 4215134
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-x86_64-apple-darwin.zip",
+          "checksum": "sha256:61a9e4d8b125c94c7d28c87fdce9122a028939cdc605a5eb460c85f36fc3dd28",
+          "size": 4394050
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:e6d6cd0055fa3d0e24849828e36700d1db31277fdf848e4bee77a367c071d906",
+          "size": 4611010
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:69db614211cda02865e0ba405cad0d84b601708082afde6ee0677d2b6f1c7363",
+          "size": 4631170
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:3d4fb2ce99c61fe76e26479059bb27b641d466722387f4b6f7d673e83a87ff06",
+          "size": 3935606
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.2/spice-0.1.2-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:c1f80afacba538af8c4bd253a65340601771eb41e72488fb248ecf9b55688cd1",
+          "size": 3640021
+        }
+      ]
+    },
+    {
+      "version": "0.1.3",
+      "engines": {
+        "oxideterm": ">=2.4.3"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-aarch64-apple-darwin.zip",
+          "checksum": "sha256:a73468b515aec4e498c498f3323bf8b47016d44be55904b54cb12c64837be426",
+          "size": 4240073
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-x86_64-apple-darwin.zip",
+          "checksum": "sha256:ab6a2f81e34ec108630c49a84e8eed374c437245e3ab2090d77b85d5f5264f8e",
+          "size": 4424455
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:8a76b4d7c730464d4a2df29e36d09b6a5784e9bf393be2107b99eb0e688183c9",
+          "size": 4639035
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:9cdc15714c2d0e91f9cc2b8830f6f7127b7fd2df3c493ad189763a0bc678470d",
+          "size": 4646303
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:371b72334ea65c33c71590c1962d96aefc8f2a320267137e369e28adfdd35a6d",
+          "size": 3956297
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.3/spice-0.1.3-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:e446e6423d252f862c17bc87cf7f7811fa305daac0e9cb36798d6b2c54793d09",
+          "size": 3659279
+        }
+      ]
+    }
+  ]
+}
