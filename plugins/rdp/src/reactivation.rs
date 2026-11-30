@@ -63,7 +63,6 @@ pub(super) struct RdpReactivation {
     enable_server_pointer: bool,
     pointer_software_rendering: bool,
     pub(super) negotiated: bool,
-    received_graphics: bool,
 }
 
 impl RdpReactivation {
@@ -77,7 +76,6 @@ impl RdpReactivation {
             enable_server_pointer,
             pointer_software_rendering,
             negotiated: false,
-            received_graphics: false,
         }
     }
 
@@ -141,16 +139,13 @@ impl RdpReactivation {
         if !handshake {
             let outputs = process_server_frame(stage, image, action, payload, io_channel_id)?;
             // Decode in stream order to retain compression history. Pixels from
-            // the old activation are never published; new pixels are retained
-            // in the negotiated canvas until the Font Map completes activation.
+            // the old activation are never published. A server can already be
+            // drawing into the negotiated canvas without sending a Font Map.
             return Ok(outputs
                 .into_iter()
                 .filter(|output| match output {
-                    ActiveStageOutput::GraphicsUpdate(_) => {
-                        self.received_graphics |= self.negotiated;
-                        false
-                    }
-                    ActiveStageOutput::PointerPosition { .. }
+                    ActiveStageOutput::GraphicsUpdate(_)
+                    | ActiveStageOutput::PointerPosition { .. }
                     | ActiveStageOutput::PointerDefault
                     | ActiveStageOutput::PointerHidden
                     | ActiveStageOutput::PointerBitmap(_) => self.negotiated,
@@ -208,14 +203,6 @@ impl RdpReactivation {
                 .step_no_input(&mut buffer)
                 .map_err(|error| session::custom_err!("display reactivation handshake", error))?;
             outputs.extend(response_frame_output(buffer.filled().to_vec())?);
-        }
-        if self.finished() && self.received_graphics {
-            outputs.push(ActiveStageOutput::GraphicsUpdate(InclusiveRectangle {
-                left: 0,
-                top: 0,
-                right: image.width() - 1,
-                bottom: image.height() - 1,
-            }));
         }
         Ok(outputs)
     }
@@ -410,7 +397,7 @@ mod tests {
         for (channel, bytes) in [
             (IO, vec![6, 0, 0x17, 0, 0xe9, 3]), // Truncated Share Data, not Deactivate All.
             (IO, vec![13, 0, 0x16, 0, 0xe9, 3, 1, 0, 0, 0, 5, 0, 0]), // Truncated sourceDescriptor body.
-            (IO, vec![6, 0, 0x26, 0, 0xe9, 3]), // Invalid protocol version.
+            (IO, vec![6, 0, 0x26, 0, 0xe9, 3]),                       // Invalid protocol version.
             (DVC, vec![6, 0, 0x16, 0, 0xe9, 3]), // Same bytes on a different channel.
         ] {
             assert!(
@@ -471,7 +458,8 @@ mod tests {
         fragmented[2..4].copy_from_slice(&2_u16.to_le_bytes());
         fragmented.extend_from_slice(&bitmap(0, 0, [77, 88, 99])[4..]);
         wire.extend(fastpath(&fragmented[..8], Fragmentation::First));
-        wire.extend(share_data(ShareDataPdu::FontMap(FontPdu::default())));
+        server.write_all(&wire).await.unwrap();
+        let mut wire = share_data(ShareDataPdu::FontMap(FontPdu::default()));
         wire.extend(fastpath(&fragmented[8..], Fragmentation::Last));
         wire.extend(
             encode_vec(&X224(McsMessage::DisconnectProviderUltimatum(
@@ -479,22 +467,59 @@ mod tests {
             )))
             .unwrap(),
         );
-        server.write_all(&wire).await.unwrap();
-        let result = tokio::time::timeout(
-            Duration::from_secs(5),
-            run_native_rdp_active_session(
-                ironrdp_tokio::TokioFramed::new(Box::new(client)),
-                connection(),
-                &mut epoch,
-                &mut input_rx,
-                &output_tx,
-                &EgfxSessionBridge::disabled(),
-                &display,
-            ),
-        )
+        let (read, mut write) = tokio::io::split(server);
+        let server = async {
+            let mut server = ironrdp_tokio::TokioFramed::new(read);
+            let mut dvc_response = None;
+            for _ in 0..6 {
+                let (_, bytes) = server.read_pdu().await.unwrap();
+                let pdu = ironrdp_core::decode::<X224<McsMessage<'_>>>(&bytes).unwrap();
+                if let McsMessage::SendDataRequest(data) = pdu.0
+                    && data.channel_id == DVC
+                {
+                    dvc_response = Some(data.user_data.into_owned());
+                }
+            }
+            assert_eq!(
+                dvc_response.unwrap(),
+                vec![4, 0, 0, 0, 3, 0, 0, 0, 0x50, 0, 1, 0]
+            );
+            input_tx
+                .send(RdpInputEvent::FastPath(smallvec::smallvec![
+                    rdp_synchronize_event(false, false, false, false)
+                ]))
+                .unwrap();
+            // Only deliver the late Font Map once the resized desktop accepts input.
+            assert_eq!(server.read_pdu().await.unwrap().0, Action::FastPath);
+            let first = std::iter::from_fn(|| output_rx.graphics_rx.try_recv().ok())
+                .find_map(|e| match e {
+                    ClientRdpOutput::Event(RemoteDesktopHelperEvent::Frame { frame })
+                        if frame.graphics_epoch == 1 =>
+                    {
+                        Some(frame)
+                    }
+                    _ => None,
+                })
+                .expect("new-size base frame missing before Font Map");
+            write.write_all(&wire).await.unwrap();
+            first
+        };
+        let bridge = EgfxSessionBridge::disabled();
+        let client = run_native_rdp_active_session(
+            ironrdp_tokio::TokioFramed::new(Box::new(client)),
+            connection(),
+            &mut epoch,
+            &mut input_rx,
+            &output_tx,
+            &bridge,
+            &display,
+        );
+        let (first, result) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
         .await
-        .expect("reactivation stalled")
-        .unwrap();
+        .expect("reactivation stalled");
+        let result = result.unwrap();
         assert!(matches!(
             result,
             ClientRdpControlFlow::TerminatedGracefully(GracefulDisconnectReason::ServerInitiated)
@@ -518,7 +543,6 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let first = frames.first().expect("new-size base frame missing");
         assert_eq!(
             first.size,
             RemoteDesktopSize {
@@ -539,24 +563,6 @@ mod tests {
             "fragment crossing Font Map was lost"
         );
         assert_eq!(&last.bytes[..3], &[77, 88, 99]);
-        let mut server = ironrdp_tokio::TokioFramed::new(server);
-        let mut dvc_response = None;
-        for _ in 0..6 {
-            let (_, bytes) = tokio::time::timeout(Duration::from_secs(1), server.read_pdu())
-                .await
-                .unwrap()
-                .unwrap();
-            let pdu = ironrdp_core::decode::<X224<McsMessage<'_>>>(&bytes).unwrap();
-            if let McsMessage::SendDataRequest(data) = pdu.0
-                && data.channel_id == DVC
-            {
-                dvc_response = Some(data.user_data.into_owned());
-            }
-        }
-        assert_eq!(
-            dvc_response.unwrap(),
-            vec![4, 0, 0, 0, 3, 0, 0, 0, 0x50, 0, 1, 0]
-        );
     }
 
     #[tokio::test]

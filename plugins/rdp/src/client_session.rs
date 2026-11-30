@@ -781,7 +781,7 @@ pub(super) async fn run_native_rdp_active_session(
                 })?
             }
             input = async {
-                if reactivation.is_none() && let Some(input) = deferred_inputs.pop_front() {
+                if !frame_state.awaiting_reactivation && let Some(input) = deferred_inputs.pop_front() {
                     return Some(input);
                 }
                 input_rx.recv().await
@@ -790,7 +790,7 @@ pub(super) async fn run_native_rdp_active_session(
                 if reactivation.is_some() && matches!(input, RdpInputEvent::Close) {
                     break 'session GracefulDisconnectReason::UserInitiated;
                 }
-                if reactivation.is_some() && matches!(input, RdpInputEvent::FastPath(_) | RdpInputEvent::PasteClipboard(_)) {
+                if frame_state.awaiting_reactivation && matches!(input, RdpInputEvent::FastPath(_) | RdpInputEvent::PasteClipboard(_)) {
                     // Preserve input order until the graphics/input handlers are active again.
                     // Close remains actionable even if the server stalls during negotiation.
                     deferred_inputs.push_back(input);
@@ -805,7 +805,7 @@ pub(super) async fn run_native_rdp_active_session(
                         display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
                             .resize(u32::from(width), u32::from(height), scale_factor, physical_size)
                             .map_err(session::SessionError::encode)?;
-                        if reactivation.is_none() { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
+                        if !frame_state.awaiting_reactivation { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
                     }
                     RdpInputEvent::FastPath(events) => {
                         active_stage.process_fastpath_input(&mut image, &events)?
@@ -843,7 +843,7 @@ pub(super) async fn run_native_rdp_active_session(
                     RdpInputEvent::UpdateDisplayLayout(layout) => {
                         display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
                             .update_monitors(&layout).map_err(session::SessionError::encode)?;
-                        if reactivation.is_none() { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
+                        if !frame_state.awaiting_reactivation { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
                     }
                     RdpInputEvent::MicrophoneReady => {
                         if let Some(response_frame) =
@@ -878,7 +878,7 @@ pub(super) async fn run_native_rdp_active_session(
                 } }
             }
             _ = wait_for_pending_device_poll(
-                super::devices::has_pending_work() && reactivation.is_none()
+                super::devices::has_pending_work() && !frame_state.awaiting_reactivation
             ) => {
                 super::devices::poll(&mut active_stage)?.into_iter().collect()
             }
@@ -887,11 +887,22 @@ pub(super) async fn run_native_rdp_active_session(
             }
         };
 
-        if reactivation.as_ref().is_some_and(RdpReactivation::finished) {
-            reactivation = None;
+        let finalized = reactivation.as_ref().is_some_and(RdpReactivation::finished);
+        // xrdp can resume RemoteFX output before (or without) Font Map. The
+        // first negotiated graphics update makes the new desktop usable;
+        // keep routing finalization PDUs without holding pixels or input.
+        if frame_state.awaiting_reactivation
+            && (finalized
+                || outputs
+                    .iter()
+                    .any(|output| matches!(output, ActiveStageOutput::GraphicsUpdate(_))))
+        {
             frame_state.finish_reactivation();
             has_reactivated = true;
             outputs.extend(encode_pending_display_layout(&mut active_stage, display)?);
+        }
+        if finalized {
+            reactivation = None;
         }
 
         for output in outputs {
