@@ -91,7 +91,6 @@ impl SharedVncWriter {
         Ok(())
     }
 
-    #[cfg(test)]
     fn send(&self, command: VncIoCommand) -> Result<(), std::sync::mpsc::SendError<VncIoCommand>> {
         self.tx.send(command)?;
         self.wake_on_drop.0.wake();
