@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.3.1",
+    "engines": {
+      "oxideterm": ">=2.4.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:535f28e76675523ccb7738f31b19305a812ced1a259936cdceb8c1a8edca9e33",
+        "size": 5125300
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:7c398c3b81e1e62c1cb6e696af867e101a2d3731d92d99192f9ec1c8eafc81f5",
+        "size": 5417215
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:03b92238961dd1f57bb707c5a77f4fa3074b50d52af61ab299be223e32425986",
+        "size": 7960052
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:d2f8a6746dd6f927f6931a5b6279de5c8cb58419e95be8d33a9e921f162bfbab",
+        "size": 8407573
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:794ccc8f13bb79a0af93bc2e60359143a0e4b6dabcd05e636d81f49862b212a5",
+        "size": 4848489
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.1/rdp-0.3.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:11e687ad2b30c2493340d337901cc84ae57f986481bc6fc1b21a64d06da795ff",
+        "size": 4479121
+      }
+    ]
+  },
+  "publishedAt": "2026-11-30T16:28:57Z"
+}

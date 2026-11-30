@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.2.1",
+    "engines": {
+      "oxideterm": ">=2.4.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:d318b358a73ade0cef6ff68900e3ed177b63c8839ed710ee6f355bd603768263",
+        "size": 2223575
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:a27c553c14981fddcc43b45d1ee29fb1ce009fbc1c34a22d0bc09ec78e655f9d",
+        "size": 2329487
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:220d466cb5135168a8a0763b99e46652448789467bfb94c64c7367e7bd359d8d",
+        "size": 4754944
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:9a854f4bfb9002c305b214d90dc2b97daac2bc5243d80d3774ba5a2c90c5984f",
+        "size": 5121489
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:d8fbb63ee90869475c3b0cea997fb140f19a64ab3fd2c41ca1ffe3bbfabf9805",
+        "size": 2093547
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.1/vnc-0.2.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:bbcb892c7d7eb79ea2fc2075e46da52774a11b418de7391ba97cda1d9fd187ed",
+        "size": 1971813
+      }
+    ]
+  },
+  "publishedAt": "2026-11-30T16:31:11Z"
+}
