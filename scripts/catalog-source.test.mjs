@@ -156,6 +156,14 @@ test('stale parallel release records merge without losing other releases and ref
   const loaded=loadCatalogSources(root).plugins[0];
   assert.deepEqual(loaded.releases[1].compatibilityCorrections,corrected.releases[1].compatibilityCorrections);
   assert.deepEqual(loaded.releases[1].packages,catalog.plugins[0].releases[1].packages);
+  // Stale parallel second release of a brand-new plugin built before its first catalog commit:
+  const brandNewV1 = plugin('com.example.fresh');
+  importCatalogEntry(brandNewV1, root);
+  const brandNewV2Stale = { ...plugin('com.example.fresh'), version: '0.2.0', packages: release('0.2.0').packages, releases: [release('0.2.0')] };
+  importCatalogEntry(brandNewV2Stale, root);
+  const freshLoaded = loadCatalogSources(root).plugins.find(p => p.id === 'com.example.fresh');
+  assert.equal(freshLoaded.version, '0.1.0');
+  assert.deepEqual(freshLoaded.releases.map(r => r.version), ['0.1.0', '0.2.0']);
 });
 
 test('publisher catches up multiple versions, validates uploaded bytes, and entry generation does not register early', {skip:process.platform==='win32'}, t => {
