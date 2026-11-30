@@ -42,21 +42,38 @@ export async function syncListingLabels({ github, context }) {
   }
 
   const existing = await github.paginate(api.listLabelsForRepo, { ...repo, per_page: 100 });
+  const existingNames = new Set(existing.map(label => label.name.toLowerCase()));
   for (const [name, [color, description]] of Object.entries(labels)) {
-    if (!existing.some(label => label.name === name)) await api.createLabel({ ...repo, name, color, description });
+    if (!existingNames.has(name.toLowerCase())) {
+      await api.createLabel({ ...repo, name, color, description });
+    }
   }
+
+  async function reconcileIssue(issue) {
+    if (issue.pull_request) return;
+    const desired = listingLabels(issue, catalog, versionsOf);
+    const current = issue.labels.map(label => (typeof label === 'string' ? label : label.name));
+    const request = { ...repo, issue_number: issue.number };
+    const add = desired.filter(name => !current.includes(name));
+    if (add.length) await api.addLabels({ ...request, labels: add });
+    for (const name of current.filter(name => Object.hasOwn(labels, name) && !desired.includes(name))) {
+      try {
+        await api.removeLabel({ ...request, name });
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+    }
+  }
+
+  if (context.eventName === 'issues' && context.payload?.issue) {
+    await reconcileIssue(context.payload.issue);
+    return;
+  }
+
   // Rescan closed submissions as well: closing an issue is not proof of listing.
   for await (const page of github.paginate.iterator(api.listForRepo, { ...repo, state: 'all', per_page: 100 })) {
     for (const issue of page.data) {
-      if (issue.pull_request) continue;
-      const desired = listingLabels(issue, catalog, versionsOf);
-      const current = issue.labels.map(label => label.name);
-      const request = { ...repo, issue_number: issue.number };
-      const add = desired.filter(name => !current.includes(name));
-      if (add.length) await api.addLabels({ ...request, labels: add });
-      for (const name of current.filter(name => Object.hasOwn(labels, name) && !desired.includes(name))) {
-        await api.removeLabel({ ...request, name });
-      }
+      await reconcileIssue(issue);
     }
   }
 }

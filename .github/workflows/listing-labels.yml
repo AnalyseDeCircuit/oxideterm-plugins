@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --ignore-scripts
+      - run: node --test scripts/listing-labels.test.mjs
       - uses: actions/github-script@v9
         with:
           script: |
