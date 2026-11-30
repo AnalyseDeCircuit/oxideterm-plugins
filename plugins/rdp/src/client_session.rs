@@ -257,14 +257,14 @@ pub(super) async fn connect_native_rdp(
             config.session_options.rdp.negotiate_kerberos.then(|| {
                 connector::credssp::KerberosConfig {
                     hostname: RDP_CLIENT_NAME.to_owned(),
-                    kdc_proxy_url: None,
+                    kdc_resolution: connector::credssp::KdcResolution::KdcUrl(None),
                 }
             }),
         );
         tokio::pin!(connect_finalize);
         loop {
             tokio::select! {
-                result = &mut connect_finalize => break result?,
+                result = &mut connect_finalize => break result?.into_connected()?,
                 input = input_rx.recv() => {
                     defer_or_cancel_preconnection_input(input, &mut deferred_inputs)?;
                 }
@@ -756,7 +756,7 @@ pub(super) async fn run_native_rdp_active_session(
                     let was_negotiated = activation.negotiated;
                     let outputs = activation.process(&mut active_stage, &mut image, action, &payload)
                         .map_err(|mut error| {
-                            if error.context() == "decode error" {
+                            if diagnostics::error_context(&error) == "decode error" {
                                 error.set_context("display reactivation frame");
                             }
                             error
@@ -958,7 +958,14 @@ pub(super) async fn run_native_rdp_active_session(
                 ActiveStageOutput::Terminate(reason) => break 'session reason,
                 ActiveStageOutput::MultitransportRequest(_)
                 | ActiveStageOutput::AutoDetect(_)
-                | ActiveStageOutput::SaveSessionInfo { .. } => {}
+                | ActiveStageOutput::SaveSessionInfo { .. }
+                | ActiveStageOutput::MonitorLayout(_)
+                | ActiveStageOutput::WindowingOrders(_)
+                | ActiveStageOutput::WindowSurfaceUpdates(_)
+                | ActiveStageOutput::SessionId(_)
+                | ActiveStageOutput::LogonErrors(_)
+                | ActiveStageOutput::AutoReconnectFailed
+                | ActiveStageOutput::ServerRedirection(_) => {}
                 ActiveStageOutput::AutoReconnectCookie(mut cookie) => {
                     // OxideTerm currently performs credential-backed retries. Erase the unused
                     // reconnect credential immediately instead of retaining it without an owner.

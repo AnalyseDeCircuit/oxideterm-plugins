@@ -915,8 +915,15 @@ fn handle_real_vnc_request(
             }
         }
         RemoteDesktopHelperRequest::Text { text } if !config.read_only => {
-            for event in vnc_text_key_events(&text) {
-                connection.send_key_event(event)?;
+            let events = vnc_text_key_events(&text);
+            if let Err(message) = connection.send_key_events_batched(&events) {
+                send_event(
+                    event_writer,
+                    RemoteDesktopHelperEvent::Status {
+                        status: RemoteDesktopSessionStatus::Connected,
+                        message: Some(message),
+                    },
+                )?;
             }
         }
         RemoteDesktopHelperRequest::ClipboardText { text } if !config.read_only => {

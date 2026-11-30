@@ -1,16 +1,19 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Read as _;
 use std::path::PathBuf;
 
 use oxide_spice_helper_protocol::{
     HelperButtonState, HelperChannelCapabilities, HelperChannelSubscriptions,
     HelperClipboardFormat, HelperClipboardSelection, HelperConnectOptions, HelperDisplayConfig,
     HelperEndpoint, HelperErrorCategory, HelperEvent, HelperFileTransferState,
-    HelperImageCompression, HelperKeyState, HelperMonitor, HelperMouseButton, HelperRequest,
-    HelperSecret, HelperStatus, HelperTransportSecurity, HelperVideoCodec,
+    HelperImageCompression, HelperKeyState, HelperMonitor, HelperMouseButton,
+    HelperPlaybackStateKind, HelperRequest, HelperSecret, HelperStatus, HelperTransportSecurity,
+    HelperVideoCodec,
 };
+use oxideterm_pcm_audio::PcmS16LePlayback;
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus, RemoteDesktopClipboardData,
     RemoteDesktopClipboardFormat, RemoteDesktopCursorShape, RemoteDesktopEndpoint,
@@ -51,17 +54,24 @@ pub(crate) fn build_connect_options(
             connect_endpoint.port,
             tls_port,
         )?
+    } else if let Some(tunnel) = &config.transport_endpoint {
+        // SSH tunnel listeners already forward to the remote target port (including
+        // explicit TLS ports), so dial the tunnel listener host and port verbatim.
+        HelperEndpoint::Tcp {
+            host: tunnel.host.clone(),
+            port: tunnel.port,
+        }
     } else if tls_port > 0 {
-        HelperEndpoint::ChannelPorts {
-            host: connect_endpoint.host.clone(),
-            port: connect_endpoint.port,
-            tls_port,
-            secure_channels: Vec::new(),
+        // Direct TLS connections connect straight to the TLS port; ChannelPorts
+        // with an empty secure_channels list is rejected by OxideSpice.
+        HelperEndpoint::Tcp {
+            host: config.endpoint.host.clone(),
+            port: tls_port,
         }
     } else {
         HelperEndpoint::Tcp {
-            host: connect_endpoint.host.clone(),
-            port: connect_endpoint.port,
+            host: config.endpoint.host.clone(),
+            port: config.endpoint.port,
         }
     };
 
@@ -98,7 +108,7 @@ fn build_transport_security(config: &SpiceConnectConfig) -> Result<HelperTranspo
     let host_subject = (!spice.host_subject.trim().is_empty())
         .then(|| spice.host_subject.trim().to_string());
     let has_ca = !spice.ca_cert_pem.trim().is_empty();
-    let wants_tls = spice.tls_port.is_some()
+    let wants_tls = spice.tls_port.is_some_and(|port| port > 0)
         || has_ca
         || host_subject.is_some()
         || !spice.tls_ciphers.trim().is_empty();
@@ -157,16 +167,14 @@ fn parse_spice_proxy_endpoint(
         },
         None => (None, None),
     };
-    let target = if target_host.contains(':') && !target_host.starts_with('[') {
-        format!("[{target_host}]:{target_port}")
-    } else {
-        format!("{target_host}:{target_port}")
-    };
+    // OxideSpice appends `:{tls_port}` when issuing HTTP CONNECT, and Proxmox
+    // routing tickets contain colons that must be passed verbatim (not bracketed).
+    let effective_tls_port = if tls_port > 0 { tls_port } else { target_port };
     Ok(HelperEndpoint::HttpConnect {
         proxy_host: parsed_proxy.host,
         proxy_port: parsed_proxy.port,
-        target: HelperSecret::new(target),
-        tls_port,
+        target: HelperSecret::new(target_host),
+        tls_port: effective_tls_port,
         https,
         username,
         password,
@@ -304,26 +312,78 @@ pub(crate) fn capabilities_from_spice(
     }
 }
 
+const SPICE_UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
+const SPICE_UPLOAD_MAX_IN_FLIGHT_CHUNKS: usize = 2;
+// Stay well below OxideSpice's MAX_HELPER_FILE_TRANSFERS (8) so large batches never hit Protocol errors.
+const SPICE_MAX_CONCURRENT_UPLOADS: usize = 4;
+
+struct SpiceDisplaySurface {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+struct QueuedSpiceUpload {
+    host_id: String,
+    path: PathBuf,
+    file_name: String,
+    total_bytes: u64,
+}
+
+struct PendingSpiceUpload {
+    host_id: String,
+    file_name: String,
+    file: std::fs::File,
+    total_bytes: u64,
+    sent_bytes: u64,
+    finished: bool,
+}
+
+struct SpiceUploadBatch {
+    total_files: u32,
+    completed_files: u32,
+    queued_files: u32,
+    remaining_ids: HashSet<u64>,
+    failed: bool,
+}
+
 pub(crate) struct SpiceSessionBridge {
     config: SpiceConnectConfig,
     encrypted: bool,
     announced_connected: bool,
     mouse_buttons_mask: u16,
     last_pointer: (u32, u32),
+    display_topology_origins: HashMap<u8, (u32, u32)>,
+    displays: BTreeMap<u8, SpiceDisplaySurface>,
+    cached_frame: Option<(u32, u32, u64, Vec<u8>)>,
     usbredir_channel_ids: Vec<u8>,
     webdav_channel_ids: Vec<u8>,
     mounted_iso_channel: Option<u8>,
     local_clipboard_text: Option<String>,
     local_clipboard_image: Option<(HelperClipboardFormat, Vec<u8>)>,
     next_transfer_id: u64,
-    transfer_id_to_host: HashMap<u64, (String, String, u64)>,
-    host_to_transfer_ids: HashMap<String, Vec<u64>>,
+    pending_upload_queue: VecDeque<QueuedSpiceUpload>,
+    active_uploads: HashMap<u64, PendingSpiceUpload>,
+    upload_batches: HashMap<String, SpiceUploadBatch>,
+    audio_playback: Option<PcmS16LePlayback>,
+    audio_playback_format: Option<(u32, u16)>,
+    audio_muted: bool,
+    audio_volumes: Vec<u16>,
+    ctrl_pressed: bool,
+}
+
+impl Drop for SpiceSessionBridge {
+    fn drop(&mut self) {
+        if let Some(playback) = self.audio_playback.as_mut() {
+            playback.stop();
+        }
+    }
 }
 
 impl SpiceSessionBridge {
     pub(crate) fn new(config: SpiceConnectConfig) -> Self {
         let spice = &config.session_options.spice;
-        let encrypted = spice.tls_port.is_some()
+        let encrypted = spice.tls_port.is_some_and(|port| port > 0)
             || !spice.ca_cert_pem.trim().is_empty()
             || !spice.host_subject.trim().is_empty()
             || !spice.tls_ciphers.trim().is_empty();
@@ -333,14 +393,160 @@ impl SpiceSessionBridge {
             announced_connected: false,
             mouse_buttons_mask: 0,
             last_pointer: (0, 0),
+            display_topology_origins: HashMap::new(),
+            displays: BTreeMap::new(),
+            cached_frame: None,
             usbredir_channel_ids: Vec::new(),
             webdav_channel_ids: Vec::new(),
             mounted_iso_channel: None,
             local_clipboard_text: None,
             local_clipboard_image: None,
             next_transfer_id: 1,
-            transfer_id_to_host: HashMap::new(),
-            host_to_transfer_ids: HashMap::new(),
+            pending_upload_queue: VecDeque::new(),
+            active_uploads: HashMap::new(),
+            upload_batches: HashMap::new(),
+            audio_playback: None,
+            audio_playback_format: None,
+            audio_muted: false,
+            audio_volumes: Vec::new(),
+            ctrl_pressed: false,
+        }
+    }
+
+    fn compute_display_layout(&self) -> (u32, u32, Vec<(u8, u32, u32, u32, u32)>) {
+        if self.displays.is_empty() {
+            return (0, 0, Vec::new());
+        }
+        if self.displays.len() == 1 {
+            let (&id, surface) = self.displays.iter().next().unwrap();
+            return (
+                surface.width,
+                surface.height,
+                vec![(id, 0, 0, surface.width, surface.height)],
+            );
+        }
+        let origins_distinct = self.displays.keys().all(|id| {
+            self.display_topology_origins.contains_key(id)
+        }) && {
+            let mut seen = HashSet::new();
+            self.displays
+                .keys()
+                .all(|id| seen.insert(self.display_topology_origins[id]))
+        };
+        let mut raw = Vec::with_capacity(self.displays.len());
+        if origins_distinct {
+            let min_x = self
+                .displays
+                .keys()
+                .map(|id| self.display_topology_origins[id].0)
+                .min()
+                .unwrap_or(0);
+            let min_y = self
+                .displays
+                .keys()
+                .map(|id| self.display_topology_origins[id].1)
+                .min()
+                .unwrap_or(0);
+            for (&id, surface) in &self.displays {
+                let (ox, oy) = self.display_topology_origins[&id];
+                raw.push((id, ox - min_x, oy - min_y, surface.width, surface.height));
+            }
+        } else {
+            let mut cursor_x = 0u32;
+            for (&id, surface) in &self.displays {
+                raw.push((id, cursor_x, 0, surface.width, surface.height));
+                cursor_x = cursor_x.saturating_add(surface.width);
+            }
+        }
+        let total_w = raw
+            .iter()
+            .map(|&(_, x, _, w, _)| x.saturating_add(w))
+            .max()
+            .unwrap_or(0);
+        let total_h = raw
+            .iter()
+            .map(|&(_, _, y, _, h)| y.saturating_add(h))
+            .max()
+            .unwrap_or(0);
+        (total_w, total_h, raw)
+    }
+
+    fn composite_frame(
+        &mut self,
+        size: RemoteDesktopSize,
+        placements: &[(u8, u32, u32, u32, u32)],
+        graphics_epoch: u64,
+    ) -> Option<RemoteDesktopHelperEvent> {
+        let composite = if placements.len() == 1 {
+            self.displays[&placements[0].0].pixels.clone()
+        } else {
+            let total_bytes = (size.width as usize)
+                .checked_mul(size.height as usize)?
+                .checked_mul(4)?;
+            let mut buf = vec![0u8; total_bytes];
+            for &(id, px, py, pw, ph) in placements {
+                if let Some(surface) = self.displays.get(&id) {
+                    blit_rgba_rect(
+                        &mut buf,
+                        size.width as usize,
+                        size.height as usize,
+                        &surface.pixels,
+                        px as usize,
+                        py as usize,
+                        pw as usize,
+                        ph as usize,
+                    );
+                }
+            }
+            buf
+        };
+        self.cached_frame = Some((size.width, size.height, graphics_epoch, composite.clone()));
+        Some(RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Rgba8, composite)
+                .with_graphics_epoch(graphics_epoch),
+        })
+    }
+
+    fn route_pointer(&self, x: u32, y: u32) -> (u32, u32, u8) {
+        let (_, _, placements) = self.compute_display_layout();
+        for &(id, ox, oy, w, h) in &placements {
+            if x >= ox && x < ox.saturating_add(w) && y >= oy && y < oy.saturating_add(h) {
+                return (x - ox, y - oy, id);
+            }
+        }
+        if let Some(&(id, ox, oy, w, h)) = placements.first() {
+            let lx = x.saturating_sub(ox).min(w.saturating_sub(1));
+            let ly = y.saturating_sub(oy).min(h.saturating_sub(1));
+            return (lx, ly, id);
+        }
+        (x, y, 0)
+    }
+
+    fn ensure_audio_playback(&mut self, sample_rate_hz: u32, channels: u32) -> Option<&mut PcmS16LePlayback> {
+        if !self.config.session_options.audio.playback || sample_rate_hz == 0 {
+            return None;
+        }
+        let channels = u16::try_from(channels).ok().filter(|&ch| ch > 0)?;
+        if self.audio_playback_format != Some((sample_rate_hz, channels))
+            || self.audio_playback.is_none()
+        {
+            if let Some(old) = self.audio_playback.as_mut() {
+                old.stop();
+            }
+            self.audio_playback = Some(PcmS16LePlayback::new(sample_rate_hz, channels));
+            self.audio_playback_format = Some((sample_rate_hz, channels));
+        }
+        let playback = self.audio_playback.as_mut()?;
+        if let Err(error) = playback.start() {
+            eprintln!("[oxideterm:spice-audio] failed to start playback worker: {error}");
+            return None;
+        }
+        Some(playback)
+    }
+
+    fn stop_audio_playback(&mut self) {
+        if let Some(playback) = self.audio_playback.as_mut() {
+            playback.stop();
         }
     }
 
@@ -356,6 +562,7 @@ impl SpiceSessionBridge {
                     HelperStatus::Connecting => RemoteDesktopSessionStatus::Connecting,
                     HelperStatus::Connected => RemoteDesktopSessionStatus::Connected,
                     HelperStatus::Closing | HelperStatus::Disconnected => {
+                        self.stop_audio_playback();
                         RemoteDesktopSessionStatus::Disconnected
                     }
                     HelperStatus::Failed => RemoteDesktopSessionStatus::Failed,
@@ -423,8 +630,32 @@ impl SpiceSessionBridge {
                     });
                 }
             }
+            HelperEvent::Topology {
+                display_channel_id,
+                graphics_epoch,
+                monitors,
+                ..
+            } => {
+                let origin = monitors.first().map(|m| (m.x, m.y));
+                if origin != self.display_topology_origins.get(&display_channel_id).copied() {
+                    let previous = self.compute_display_layout();
+                    if let Some(origin) = origin {
+                        self.display_topology_origins.insert(display_channel_id, origin);
+                    } else {
+                        self.display_topology_origins.remove(&display_channel_id);
+                    }
+                    let layout = self.compute_display_layout();
+                    if layout != previous {
+                        let (width, height, placements) = layout;
+                        let size = RemoteDesktopSize { width, height };
+                        out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
+                    }
+                }
+            }
             HelperEvent::Frame {
                 graphics_epoch,
+                display_channel_id,
+                surface_id,
                 surface_width,
                 surface_height,
                 rect,
@@ -432,38 +663,99 @@ impl SpiceSessionBridge {
                 pixels,
                 ..
             } => {
+                if surface_id != 0 || surface_width == 0 || surface_height == 0 {
+                    return (out_events, out_requests);
+                }
+                let expected_surface_bytes = match (surface_width as usize)
+                    .checked_mul(surface_height as usize)
+                    .and_then(|px| px.checked_mul(4))
+                {
+                    Some(bytes) => bytes,
+                    None => return (out_events, out_requests),
+                };
+                let is_full_rect = rect.x == 0
+                    && rect.y == 0
+                    && rect.width == surface_width
+                    && rect.height == surface_height;
+                let mut layout_changed = false;
+                let entry = self.displays.entry(display_channel_id).or_insert_with(|| {
+                    layout_changed = true;
+                    SpiceDisplaySurface {
+                        width: surface_width,
+                        height: surface_height,
+                        pixels: vec![0u8; expected_surface_bytes],
+                    }
+                });
+                if entry.width != surface_width || entry.height != surface_height {
+                    layout_changed = true;
+                    entry.width = surface_width;
+                    entry.height = surface_height;
+                    entry.pixels = vec![0u8; expected_surface_bytes];
+                }
+                if is_full_rect && pixels.len() == expected_surface_bytes {
+                    entry.pixels.copy_from_slice(&pixels);
+                } else {
+                    blit_rgba_rect(
+                        &mut entry.pixels,
+                        surface_width as usize,
+                        surface_height as usize,
+                        &pixels,
+                        rect.x.max(0) as usize,
+                        rect.y.max(0) as usize,
+                        rect.width as usize,
+                        rect.height as usize,
+                    );
+                }
+
+                let (total_w, total_h, placements) = self.compute_display_layout();
+                let Some(&(_, ox, oy, _, _)) = placements
+                    .iter()
+                    .find(|&&(id, _, _, _, _)| id == display_channel_id)
+                else {
+                    return (out_events, out_requests);
+                };
                 let size = RemoteDesktopSize {
-                    width: surface_width,
-                    height: surface_height,
+                    width: total_w,
+                    height: total_h,
                 };
                 if !self.announced_connected {
                     self.announced_connected = true;
                     out_events.push(RemoteDesktopHelperEvent::Connected { size });
                 }
-                if full_refresh
-                    && rect.x == 0
-                    && rect.y == 0
-                    && rect.width == surface_width
-                    && rect.height == surface_height
-                {
-                    out_events.push(RemoteDesktopHelperEvent::Frame {
-                        frame: RemoteDesktopFrame::new(
-                            size,
-                            RemoteDesktopFrameFormat::Rgba8,
-                            pixels,
-                        )
-                        .with_graphics_epoch(graphics_epoch),
-                    });
+
+                let cache_size_matches = self
+                    .cached_frame
+                    .as_ref()
+                    .is_some_and(|(w, h, _, _)| *w == total_w && *h == total_h);
+                let emit_full_frame = !cache_size_matches
+                    || layout_changed
+                    || (self.displays.len() == 1 && full_refresh && is_full_rect);
+
+                if emit_full_frame {
+                    out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
                 } else {
+                    let dest_x = ox.saturating_add(rect.x.max(0) as u32);
+                    let dest_y = oy.saturating_add(rect.y.max(0) as u32);
+                    if let Some((w, h, ref mut epoch, ref mut cached)) = self.cached_frame
+                        && w == total_w
+                        && h == total_h
+                    {
+                        *epoch = graphics_epoch;
+                        blit_rgba_rect(
+                            cached,
+                            w as usize,
+                            h as usize,
+                            &pixels,
+                            dest_x as usize,
+                            dest_y as usize,
+                            rect.width as usize,
+                            rect.height as usize,
+                        );
+                    }
                     out_events.push(RemoteDesktopHelperEvent::FrameUpdate {
                         update: RemoteDesktopFrameUpdate {
                             size,
-                            rect: RemoteDesktopRect::new(
-                                rect.x.max(0) as u32,
-                                rect.y.max(0) as u32,
-                                rect.width,
-                                rect.height,
-                            ),
+                            rect: RemoteDesktopRect::new(dest_x, dest_y, rect.width, rect.height),
                             format: RemoteDesktopFrameFormat::Rgba8,
                             compression: RemoteDesktopFrameCompression::None,
                             bytes: pixels,
@@ -591,51 +883,193 @@ impl SpiceSessionBridge {
                 accepted_bytes,
                 ..
             } => {
-                if let Some((host_id, file_name, total_bytes)) =
-                    self.transfer_id_to_host.get(&transfer_id).cloned()
-                {
-                    match state {
-                        HelperFileTransferState::Sending => {
+                match state {
+                    HelperFileTransferState::Sending => {
+                        let mut read_error = None;
+                        if let Some(upload) = self.active_uploads.get_mut(&transfer_id) {
+                            let (completed_files, total_files) = self
+                                .upload_batches
+                                .get(&upload.host_id)
+                                .map(|b| (b.completed_files, b.total_files))
+                                .unwrap_or((0, 1));
                             out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferProgress {
-                                transfer_id: host_id,
-                                file_name,
+                                transfer_id: upload.host_id.clone(),
+                                file_name: upload.file_name.clone(),
                                 transferred_bytes: accepted_bytes,
-                                total_bytes,
-                                completed_files: 0,
-                                total_files: 1,
+                                total_bytes: upload.total_bytes,
+                                completed_files,
+                                total_files,
                             });
+                            // Stream chunks only after guest enters Sending, staying well inside
+                            // OxideSpice's 4-slot per-transfer command queue.
+                            let max_ahead = (SPICE_UPLOAD_MAX_IN_FLIGHT_CHUNKS
+                                * SPICE_UPLOAD_CHUNK_BYTES) as u64;
+                            while !upload.finished
+                                && upload.sent_bytes.saturating_sub(accepted_bytes) < max_ahead
+                            {
+                                let remaining = upload.total_bytes - upload.sent_bytes;
+                                if remaining == 0 {
+                                    upload.finished = true;
+                                    out_requests.push(HelperRequest::FileTransferFinish { transfer_id });
+                                    break;
+                                }
+                                let mut buf = vec![0u8; remaining.min(SPICE_UPLOAD_CHUNK_BYTES as u64) as usize];
+                                match upload.file.read(&mut buf) {
+                                    Ok(n) if n > 0 => {
+                                        buf.truncate(n);
+                                        upload.sent_bytes += n as u64;
+                                        out_requests.push(HelperRequest::FileTransferData {
+                                            transfer_id,
+                                            data: buf,
+                                        });
+                                        if upload.sent_bytes == upload.total_bytes {
+                                            upload.finished = true;
+                                            out_requests.push(HelperRequest::FileTransferFinish {
+                                                transfer_id,
+                                            });
+                                        }
+                                    }
+                                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                                    Ok(_) | Err(_) => {
+                                        read_error = Some(upload.host_id.clone());
+                                        out_requests.push(HelperRequest::FileTransferCancel {
+                                            transfer_id,
+                                        });
+                                        break;
+                                    }
+                                }
+                            }
                         }
-                        HelperFileTransferState::Completed => {
-                            self.transfer_id_to_host.remove(&transfer_id);
-                            out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferCompleted {
-                                transfer_id: host_id,
-                                file_count: 1,
-                            });
+                        if let Some(host_id) = read_error {
+                            self.active_uploads.remove(&transfer_id);
+                            self.fail_upload_batch(
+                                &host_id,
+                                RemoteDesktopFileTransferFailureKind::Local,
+                                &mut out_events,
+                                &mut out_requests,
+                            );
+                            self.pump_upload_queue(&mut out_requests, &mut out_events);
                         }
-                        HelperFileTransferState::Cancelled => {
-                            self.transfer_id_to_host.remove(&transfer_id);
-                            out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
-                                transfer_id: host_id,
-                                kind: RemoteDesktopFileTransferFailureKind::Canceled,
-                            });
+                    }
+                    HelperFileTransferState::Completed => {
+                        if let Some(upload) = self.active_uploads.remove(&transfer_id) {
+                            let host_id = upload.host_id;
+                            let mut finished_batch_count = None;
+                            if let Some(batch) = self.upload_batches.get_mut(&host_id) {
+                                batch.remaining_ids.remove(&transfer_id);
+                                batch.completed_files = batch.completed_files.saturating_add(1);
+                                if batch.remaining_ids.is_empty()
+                                    && batch.queued_files == 0
+                                    && !batch.failed
+                                {
+                                    finished_batch_count = Some(batch.total_files);
+                                }
+                            }
+                            if let Some(file_count) = finished_batch_count {
+                                self.upload_batches.remove(&host_id);
+                                out_events.push(
+                                    RemoteDesktopHelperEvent::SpiceFileTransferCompleted {
+                                        transfer_id: host_id,
+                                        file_count,
+                                    },
+                                );
+                            }
+                            self.pump_upload_queue(&mut out_requests, &mut out_events);
                         }
-                        HelperFileTransferState::Failed
-                        | HelperFileTransferState::AgentDisconnected => {
-                            self.transfer_id_to_host.remove(&transfer_id);
-                            out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
-                                transfer_id: host_id,
-                                kind: RemoteDesktopFileTransferFailureKind::Remote,
-                            });
+                    }
+                    HelperFileTransferState::Cancelled => {
+                        if let Some(upload) = self.active_uploads.remove(&transfer_id) {
+                            self.fail_upload_batch(
+                                &upload.host_id,
+                                RemoteDesktopFileTransferFailureKind::Canceled,
+                                &mut out_events,
+                                &mut out_requests,
+                            );
+                            self.pump_upload_queue(&mut out_requests, &mut out_events);
                         }
-                        _ => {}
+                    }
+                    HelperFileTransferState::Failed
+                    | HelperFileTransferState::AgentDisconnected => {
+                        if let Some(upload) = self.active_uploads.remove(&transfer_id) {
+                            self.fail_upload_batch(
+                                &upload.host_id,
+                                RemoteDesktopFileTransferFailureKind::Remote,
+                                &mut out_events,
+                                &mut out_requests,
+                            );
+                            self.pump_upload_queue(&mut out_requests, &mut out_events);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            HelperEvent::VirtualCdromState {
+                channel_id,
+                mounted_name,
+            } => {
+                self.mounted_iso_channel = mounted_name.as_ref().map(|_| channel_id);
+                out_events.push(RemoteDesktopHelperEvent::SpiceIsoStateChanged { mounted_name });
+            }
+            HelperEvent::PlaybackSettings {
+                volumes, muted, ..
+            } => {
+                self.audio_muted = muted;
+                self.audio_volumes = volumes;
+            }
+            HelperEvent::PlaybackState {
+                state,
+                channels,
+                sample_rate_hz,
+                ..
+            } => match state {
+                HelperPlaybackStateKind::Started => {
+                    if let (Some(sample_rate_hz), Some(channels)) = (sample_rate_hz, channels) {
+                        let _ = self.ensure_audio_playback(sample_rate_hz, channels);
+                    }
+                }
+                HelperPlaybackStateKind::Stopped | HelperPlaybackStateKind::Closed => {
+                    self.stop_audio_playback();
+                }
+                HelperPlaybackStateKind::AwaitingMode => {}
+            },
+            HelperEvent::PlaybackData {
+                channels,
+                sample_rate_hz,
+                discontinuity,
+                mut pcm_s16le,
+                ..
+            } => {
+                if discontinuity {
+                    self.stop_audio_playback();
+                }
+                if !self.audio_muted && !pcm_s16le.is_empty() {
+                    let volumes = self.audio_volumes.clone();
+                    if let Some(playback) = self.ensure_audio_playback(sample_rate_hz, channels) {
+                        apply_spice_pcm_volume(&mut pcm_s16le, channels as usize, &volumes);
+                        playback.push(&pcm_s16le);
                     }
                 }
             }
             HelperEvent::Error { category, message } => {
-                out_events.push(RemoteDesktopHelperEvent::ConnectionFailure {
-                    message,
-                    category: Some(map_error_category(category)),
-                });
+                // Only fatal session/transport/auth errors tear down the desktop;
+                // per-operation resource/unsupported/cancelled errors stay non-fatal.
+                if matches!(
+                    category,
+                    HelperErrorCategory::Configuration
+                        | HelperErrorCategory::Network
+                        | HelperErrorCategory::Tls
+                        | HelperErrorCategory::Authentication
+                        | HelperErrorCategory::Protocol
+                        | HelperErrorCategory::Negotiation
+                        | HelperErrorCategory::RemoteDisconnect
+                ) {
+                    out_events.push(RemoteDesktopHelperEvent::ConnectionFailure {
+                        message,
+                        category: Some(map_error_category(category)),
+                    });
+                } else {
+                    eprintln!("[oxideterm:spice] non-fatal helper error ({category:?}): {message}");
+                }
             }
             _ => {}
         }
@@ -651,11 +1085,12 @@ impl SpiceSessionBridge {
         match request {
             RemoteDesktopHelperRequest::MouseMove { x, y } if !self.config.read_only => {
                 self.last_pointer = (x, y);
+                let (local_x, local_y, display_id) = self.route_pointer(x, y);
                 out_requests.push(HelperRequest::PointerPosition {
-                    x,
-                    y,
+                    x: local_x,
+                    y: local_y,
                     buttons: self.mouse_buttons_mask,
-                    display_id: 0,
+                    display_id,
                 });
             }
             RemoteDesktopHelperRequest::MouseButton { button, state } if !self.config.read_only => {
@@ -702,15 +1137,36 @@ impl SpiceSessionBridge {
                 }
             }
             RemoteDesktopHelperRequest::Key { key, state } if !self.config.read_only => {
-                if let Some(code) = dom_code_to_xt_scancode(&key.code) {
+                let normalized_code = normalize_spice_key_code(&key.code);
+                if let Some(code) = dom_code_to_xt_scancode(normalized_code.as_ref()) {
+                    let is_ctrl_key = matches!(
+                        normalized_code.as_ref(),
+                        "ControlLeft" | "ControlRight"
+                    );
                     let spice_state = match state {
                         RemoteDesktopKeyState::Pressed => HelperKeyState::Pressed,
                         RemoteDesktopKeyState::Released => HelperKeyState::Released,
                     };
+                    if is_ctrl_key {
+                        self.ctrl_pressed = state == RemoteDesktopKeyState::Pressed;
+                    }
+                    let synthesize_ctrl = key.ctrl && !is_ctrl_key && !self.ctrl_pressed;
+                    if synthesize_ctrl && state == RemoteDesktopKeyState::Pressed {
+                        out_requests.push(HelperRequest::KeyCode {
+                            code: 0x1d, // Left Control XT make code
+                            state: HelperKeyState::Pressed,
+                        });
+                    }
                     out_requests.push(HelperRequest::KeyCode {
                         code,
                         state: spice_state,
                     });
+                    if synthesize_ctrl && state == RemoteDesktopKeyState::Released {
+                        out_requests.push(HelperRequest::KeyCode {
+                            code: 0x1d,
+                            state: HelperKeyState::Released,
+                        });
+                    }
                 }
             }
             RemoteDesktopHelperRequest::SynchronizeLockKeys { keys } if !self.config.read_only => {
@@ -737,7 +1193,7 @@ impl SpiceSessionBridge {
                 }
             }
             RemoteDesktopHelperRequest::ClipboardText { text }
-                if self.config.session_options.clipboard.text =>
+                if !self.config.read_only && self.config.session_options.clipboard.text =>
             {
                 self.local_clipboard_text = Some(text);
                 out_requests.push(HelperRequest::ClipboardOffer {
@@ -746,7 +1202,7 @@ impl SpiceSessionBridge {
                 });
             }
             RemoteDesktopHelperRequest::ClipboardData { data }
-                if self.config.session_options.clipboard.images =>
+                if !self.config.read_only && self.config.session_options.clipboard.images =>
             {
                 let format = match data.format {
                     RemoteDesktopClipboardFormat::ImagePng => Some(HelperClipboardFormat::ImagePng),
@@ -767,43 +1223,47 @@ impl SpiceSessionBridge {
                     });
                 }
             }
+            RemoteDesktopHelperRequest::RequestFrame => {
+                if let Some((width, height, graphics_epoch, ref pixels)) = self.cached_frame {
+                    out_events.push(RemoteDesktopHelperEvent::Frame {
+                        frame: RemoteDesktopFrame::new(
+                            RemoteDesktopSize { width, height },
+                            RemoteDesktopFrameFormat::Rgba8,
+                            pixels.clone(),
+                        )
+                        .with_graphics_epoch(graphics_epoch),
+                    });
+                }
+            }
             RemoteDesktopHelperRequest::SpiceMountIso { path } => {
-                if let Some(&channel_id) = self.usbredir_channel_ids.first() {
-                    if let Some(prev) = self.mounted_iso_channel.take() {
-                        out_requests.push(HelperRequest::StopVirtualCdrom { channel_id: prev });
-                    }
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("image.iso")
-                        .to_string();
-                    self.mounted_iso_channel = Some(channel_id);
+                // OxideSpice keeps the usbredir channel open across mounts/ejects and
+                // confirms the actual mount state via HelperEvent::VirtualCdromState.
+                let channel_id = self
+                    .mounted_iso_channel
+                    .or_else(|| self.usbredir_channel_ids.first().copied());
+                if let Some(channel_id) = channel_id {
                     out_requests.push(HelperRequest::StartVirtualCdrom { channel_id, path });
+                } else {
                     out_events.push(RemoteDesktopHelperEvent::SpiceIsoStateChanged {
-                        mounted_name: Some(name),
+                        mounted_name: None,
                     });
                 }
             }
             RemoteDesktopHelperRequest::SpiceEjectIso => {
-                if let Some(channel_id) = self.mounted_iso_channel.take() {
+                if let Some(channel_id) = self.mounted_iso_channel {
                     out_requests.push(HelperRequest::StopVirtualCdrom { channel_id });
-                    out_events.push(RemoteDesktopHelperEvent::SpiceIsoStateChanged {
-                        mounted_name: None,
-                    });
                 }
             }
             RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
                 transfer_id,
                 local_paths,
             } if !self.config.read_only => {
-                let mut internal_ids = Vec::new();
+                let mut candidates = Vec::new();
+                let mut stat_failed = false;
                 for path in local_paths {
                     let Ok(meta) = std::fs::metadata(&path) else {
-                        out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
-                            transfer_id: transfer_id.clone(),
-                            kind: RemoteDesktopFileTransferFailureKind::Local,
-                        });
-                        continue;
+                        stat_failed = true;
+                        break;
                     };
                     if !meta.is_file() {
                         continue;
@@ -811,41 +1271,45 @@ impl SpiceSessionBridge {
                     let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                         continue;
                     };
-                    let Ok(bytes) = std::fs::read(&path) else {
-                        out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
-                            transfer_id: transfer_id.clone(),
-                            kind: RemoteDesktopFileTransferFailureKind::Local,
-                        });
-                        continue;
-                    };
-                    let id = self.next_transfer_id;
-                    self.next_transfer_id = self.next_transfer_id.wrapping_add(1).max(1);
-                    let size = bytes.len() as u64;
-                    self.transfer_id_to_host
-                        .insert(id, (transfer_id.clone(), file_name.to_string(), size));
-                    internal_ids.push(id);
-                    out_requests.push(HelperRequest::FileTransferStart {
-                        transfer_id: id,
-                        file_name: file_name.to_string(),
-                        size,
+                    candidates.push((path.clone(), file_name.to_string(), meta.len()));
+                }
+                if stat_failed {
+                    out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
+                        transfer_id,
+                        kind: RemoteDesktopFileTransferFailureKind::Local,
                     });
-                    for chunk in bytes.chunks(64 * 1024) {
-                        out_requests.push(HelperRequest::FileTransferData {
-                            transfer_id: id,
-                            data: chunk.to_vec(),
+                } else if !candidates.is_empty() {
+                    let total_files = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
+                    self.upload_batches.insert(
+                        transfer_id.clone(),
+                        SpiceUploadBatch {
+                            total_files,
+                            completed_files: 0,
+                            queued_files: total_files,
+                            remaining_ids: HashSet::new(),
+                            failed: false,
+                        },
+                    );
+                    for (path, file_name, total_bytes) in candidates {
+                        self.pending_upload_queue.push_back(QueuedSpiceUpload {
+                            host_id: transfer_id.clone(),
+                            path,
+                            file_name,
+                            total_bytes,
                         });
                     }
-                    out_requests.push(HelperRequest::FileTransferFinish { transfer_id: id });
-                }
-                if !internal_ids.is_empty() {
-                    self.host_to_transfer_ids.insert(transfer_id, internal_ids);
+                    self.pump_upload_queue(&mut out_requests, &mut out_events);
                 }
             }
             RemoteDesktopHelperRequest::SpiceCancelFileTransfer { transfer_id } => {
-                if let Some(ids) = self.host_to_transfer_ids.remove(&transfer_id) {
-                    for id in ids {
+                self.pending_upload_queue
+                    .retain(|item| item.host_id != transfer_id);
+                if let Some(batch) = self.upload_batches.remove(&transfer_id) {
+                    for id in batch.remaining_ids {
+                        self.active_uploads.remove(&id);
                         out_requests.push(HelperRequest::FileTransferCancel { transfer_id: id });
                     }
+                    self.pump_upload_queue(&mut out_requests, &mut out_events);
                 }
             }
             RemoteDesktopHelperRequest::SpiceSetDisplayTuning {
@@ -863,6 +1327,118 @@ impl SpiceSessionBridge {
             _ => {}
         }
         (out_requests, out_events)
+    }
+
+    fn pump_upload_queue(
+        &mut self,
+        out_requests: &mut Vec<HelperRequest>,
+        out_events: &mut Vec<RemoteDesktopHelperEvent>,
+    ) {
+        while self.active_uploads.len() < SPICE_MAX_CONCURRENT_UPLOADS {
+            let Some(item) = self.pending_upload_queue.pop_front() else {
+                break;
+            };
+            if !self.upload_batches.contains_key(&item.host_id) {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(&item.path) else {
+                self.fail_upload_batch(
+                    &item.host_id,
+                    RemoteDesktopFileTransferFailureKind::Local,
+                    out_events,
+                    out_requests,
+                );
+                continue;
+            };
+            let size = file
+                .metadata()
+                .map(|m| m.len())
+                .unwrap_or(item.total_bytes);
+            let id = self.next_transfer_id;
+            self.next_transfer_id = self.next_transfer_id.wrapping_add(1).max(1);
+            if let Some(batch) = self.upload_batches.get_mut(&item.host_id) {
+                batch.queued_files = batch.queued_files.saturating_sub(1);
+                batch.remaining_ids.insert(id);
+            }
+            self.active_uploads.insert(
+                id,
+                PendingSpiceUpload {
+                    host_id: item.host_id,
+                    file_name: item.file_name.clone(),
+                    file,
+                    total_bytes: size,
+                    sent_bytes: 0,
+                    finished: false,
+                },
+            );
+            // Wait for guest vdagent to move the transfer into Sending before
+            // streaming chunks so OxideSpice's bounded per-transfer queue does not reject them.
+            out_requests.push(HelperRequest::FileTransferStart {
+                transfer_id: id,
+                file_name: item.file_name,
+                size,
+            });
+        }
+    }
+
+    fn fail_upload_batch(
+        &mut self,
+        host_id: &str,
+        kind: RemoteDesktopFileTransferFailureKind,
+        out_events: &mut Vec<RemoteDesktopHelperEvent>,
+        out_requests: &mut Vec<HelperRequest>,
+    ) {
+        self.pending_upload_queue
+            .retain(|item| item.host_id != host_id);
+        if let Some(mut batch) = self.upload_batches.remove(host_id) {
+            if !batch.failed {
+                batch.failed = true;
+                out_events.push(RemoteDesktopHelperEvent::SpiceFileTransferFailed {
+                    transfer_id: host_id.to_string(),
+                    kind,
+                });
+            }
+            for id in batch.remaining_ids {
+                if self.active_uploads.remove(&id).is_some() {
+                    out_requests.push(HelperRequest::FileTransferCancel { transfer_id: id });
+                }
+            }
+        }
+    }
+}
+
+fn blit_rgba_rect(
+    dst: &mut [u8],
+    dst_w: usize,
+    dst_h: usize,
+    src: &[u8],
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) {
+    if w == 0 || h == 0 || x >= dst_w || y >= dst_h {
+        return;
+    }
+    let copy_w = w.min(dst_w - x);
+    let copy_h = h.min(dst_h - y);
+    let src_stride = match w.checked_mul(4) {
+        Some(v) => v,
+        None => return,
+    };
+    let dst_stride = match dst_w.checked_mul(4) {
+        Some(v) => v,
+        None => return,
+    };
+    let row_bytes = copy_w * 4;
+    for row in 0..copy_h {
+        let src_start = row * src_stride;
+        let dst_start = (y + row) * dst_stride + x * 4;
+        if src_start + row_bytes > src.len() || dst_start + row_bytes > dst.len() {
+            break;
+        }
+        dst[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src[src_start..src_start + row_bytes]);
     }
 }
 
@@ -897,6 +1473,36 @@ fn layout_to_monitor_request(layout: &RemoteDesktopMonitorLayout) -> HelperReque
     HelperRequest::MonitorLayout { monitors }
 }
 
+fn normalize_spice_key_code(code: &str) -> std::borrow::Cow<'_, str> {
+    if code.len() == 1 {
+        let ch = code.as_bytes()[0];
+        if ch.is_ascii_alphabetic() {
+            return std::borrow::Cow::Owned(format!("Key{}", (ch as char).to_ascii_uppercase()));
+        }
+    }
+    std::borrow::Cow::Borrowed(code)
+}
+
+fn apply_spice_pcm_volume(pcm_s16le: &mut [u8], channels: usize, volumes: &[u16]) {
+    if channels == 0 || volumes.is_empty() || volumes.iter().all(|&v| v == u16::MAX) {
+        return;
+    }
+    let frame_bytes = channels * 2;
+    for frame in pcm_s16le.chunks_exact_mut(frame_bytes) {
+        for (ch, sample_bytes) in frame.chunks_exact_mut(2).enumerate() {
+            let vol = volumes[ch % volumes.len()];
+            if vol == u16::MAX {
+                continue;
+            }
+            let sample = i16::from_le_bytes([sample_bytes[0], sample_bytes[1]]);
+            let scaled = (f64::from(sample) * (f64::from(vol) / f64::from(u16::MAX)))
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+            sample_bytes.copy_from_slice(&scaled.to_le_bytes());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,7 +1515,7 @@ mod tests {
         opts.spice.proxy = "http://user:pass@proxy.test:3128".into();
         opts.spice.tls_ciphers = "ECDHE-RSA-AES128-GCM-SHA256".into();
         let cfg = SpiceConnectConfig {
-            endpoint: RemoteDesktopEndpoint::new("pve.test", 5900),
+            endpoint: RemoteDesktopEndpoint::new("pvespiceproxy:abc:123", 5900),
             transport_endpoint: None,
             shared_folder: None,
             shared_folder_writable: false,
@@ -927,16 +1533,301 @@ mod tests {
             connect.tls_ciphers.as_deref(),
             Some("ECDHE-RSA-AES128-GCM-SHA256")
         );
-        assert!(matches!(
-            connect.endpoint,
+        match &connect.endpoint {
             HelperEndpoint::HttpConnect {
-                proxy_port: 3128,
-                tls_port: 61000,
-                https: false,
+                proxy_port,
+                target,
+                tls_port,
+                https,
                 ..
+            } => {
+                assert_eq!(*proxy_port, 3128);
+                assert_eq!(target.expose(), "pvespiceproxy:abc:123");
+                assert_eq!(*tls_port, 61000);
+                assert!(!*https);
             }
-        ));
+            other => panic!("expected HttpConnect endpoint, got {other:?}"),
+        }
         assert!(!format!("{connect:?}").contains("my-spice-ticket"));
+
+        // Direct TLS port connects straight to the TLS port via Tcp rather than empty ChannelPorts.
+        let mut direct_cfg = cfg;
+        direct_cfg.endpoint = RemoteDesktopEndpoint::new("spice.test", 5900);
+        direct_cfg.session_options.spice.proxy.clear();
+        let direct = build_connect_options(&direct_cfg, Some(&secret)).unwrap();
+        assert!(matches!(
+            direct.endpoint,
+            HelperEndpoint::Tcp {
+                ref host,
+                port: 61000,
+            } if host == "spice.test"
+        ));
+
+        // SSH tunnel with explicit TLS port dials the local tunnel port verbatim, keeping TLS enabled.
+        let mut tunnel_cfg = direct_cfg;
+        tunnel_cfg.transport_endpoint = Some(RemoteDesktopEndpoint::new("127.0.0.1", 43210));
+        let tunneled = build_connect_options(&tunnel_cfg, Some(&secret)).unwrap();
+        assert!(matches!(
+            tunneled.endpoint,
+            HelperEndpoint::Tcp {
+                ref host,
+                port: 43210,
+            } if host == "127.0.0.1"
+        ));
+        assert!(!matches!(
+            tunneled.transport_security,
+            HelperTransportSecurity::Plain
+        ));
+    }
+
+    #[test]
+    fn spice_upload_batches_files_and_reports_local_truncation() {
+        let mut bridge = SpiceSessionBridge::new(SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("spice.test", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 800,
+                height: 600,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "oxideterm-spice-queue-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for i in 0..10 {
+            let p = dir.join(format!("f{i}.txt"));
+            std::fs::write(&p, format!("file-{i}")).unwrap();
+            paths.push(p);
+        }
+
+        let (reqs, events) = bridge.handle_host_request(
+            RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
+                transfer_id: "batch-1".into(),
+                local_paths: paths,
+            },
+        );
+        assert!(events.is_empty());
+        assert_eq!(reqs.len(), SPICE_MAX_CONCURRENT_UPLOADS);
+        let mut in_flight: Vec<u64> = reqs
+            .into_iter()
+            .map(|r| match r {
+                HelperRequest::FileTransferStart { transfer_id, .. } => transfer_id,
+                other => panic!("expected FileTransferStart, got {other:?}"),
+            })
+            .collect();
+
+        let mut completed_events = Vec::new();
+        let mut finished = 0usize;
+        while let Some(id) = in_flight.pop() {
+            let (ev, next_reqs) = bridge.handle_spice_event(HelperEvent::FileTransferState {
+                transfer_id: id,
+                state: HelperFileTransferState::Completed,
+                accepted_bytes: 6,
+                failure: None,
+            });
+            finished += 1;
+            completed_events.extend(ev);
+            for r in next_reqs {
+                if let HelperRequest::FileTransferStart { transfer_id, .. } = r {
+                    in_flight.push(transfer_id);
+                }
+            }
+            assert!(in_flight.len() <= SPICE_MAX_CONCURRENT_UPLOADS);
+            if finished < 10 {
+                assert!(
+                    completed_events.is_empty(),
+                    "batch must not complete before last file (finished {finished})"
+                );
+            }
+        }
+        assert_eq!(finished, 10);
+        assert!(matches!(
+            completed_events.as_slice(),
+            [RemoteDesktopHelperEvent::SpiceFileTransferCompleted {
+                transfer_id,
+                file_count: 10
+            }] if transfer_id == "batch-1"
+        ));
+        let path = dir.join("f0.txt");
+        let (start, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
+            transfer_id: "truncated".into(),
+            local_paths: vec![path.clone()],
+        });
+        let [HelperRequest::FileTransferStart { transfer_id, size: 6, .. }] = start.as_slice() else {
+            panic!("expected one six-byte transfer");
+        };
+        std::fs::write(path, []).unwrap();
+        let (events, requests) = bridge.handle_spice_event(HelperEvent::FileTransferState {
+            transfer_id: *transfer_id,
+            state: HelperFileTransferState::Sending,
+            accepted_bytes: 0,
+            failure: None,
+        });
+        assert!(matches!(requests.as_slice(), [HelperRequest::FileTransferCancel { transfer_id: id }] if id == transfer_id));
+        assert!(matches!(events.as_slice(), [RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. },
+            RemoteDesktopHelperEvent::SpiceFileTransferFailed { transfer_id, kind: RemoteDesktopFileTransferFailureKind::Local }
+        ] if transfer_id == "truncated"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spice_multi_display_composites_and_routes_pointer_to_target_display() {
+        let mut bridge = SpiceSessionBridge::new(SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("spice.test", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 4,
+                height: 2,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        });
+        let red = vec![255, 0, 0, 255].repeat(4); // 2x2
+        let blue = vec![0, 0, 255, 255].repeat(4); // 2x2
+        let _ = bridge.handle_spice_event(HelperEvent::Frame {
+            multimedia_time: None,
+            connection_generation: 1,
+            graphics_epoch: 1,
+            display_channel_id: 0,
+            surface_id: 0,
+            surface_width: 2,
+            surface_height: 2,
+            rect: oxide_spice_helper_protocol::HelperRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+            full_refresh: true,
+            format: oxide_spice_helper_protocol::HelperPixelFormat::Rgba8,
+            pixels: red,
+        });
+        let (events, _) = bridge.handle_spice_event(HelperEvent::Frame {
+            multimedia_time: None,
+            connection_generation: 1,
+            graphics_epoch: 2,
+            display_channel_id: 1,
+            surface_id: 0,
+            surface_width: 2,
+            surface_height: 2,
+            rect: oxide_spice_helper_protocol::HelperRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+            full_refresh: true,
+            format: oxide_spice_helper_protocol::HelperPixelFormat::Rgba8,
+            pixels: blue,
+        });
+        let frame = events.into_iter().find_map(|e| match e {
+            RemoteDesktopHelperEvent::Frame { frame } => Some(frame),
+            _ => None,
+        });
+        let frame = frame.expect("second display should emit composite full frame");
+        assert_eq!(frame.size.width, 4);
+        assert_eq!(frame.size.height, 2);
+        // Pixel (0, 0) is red (display 0), pixel (2, 0) is blue (display 1).
+        assert_eq!(&frame.bytes[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&frame.bytes[8..12], &[0, 0, 255, 255]);
+
+        // Pointer at x=3, y=1 lands on display 1 local coordinate (1, 1).
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::MouseMove {
+            x: 3,
+            y: 1,
+        });
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::PointerPosition {
+                x: 1,
+                y: 1,
+                display_id: 1,
+                ..
+            }]
+        ));
+
+        // Swap equal-sized displays while both guests are idle: there is no new pixel event.
+        let topology = |display_channel_id, x| HelperEvent::Topology {
+            connection_generation: 1,
+            graphics_epoch: 3,
+            display_channel_id,
+            maximum_allowed: 2,
+            monitors: vec![oxide_spice_helper_protocol::HelperTopologyMonitor {
+                id: 0, surface_id: 0, width: 2, height: 2, x, y: 0, flags: 0,
+            }],
+        };
+        bridge.handle_spice_event(topology(0, 2));
+        let (events, _) = bridge.handle_spice_event(topology(1, 0));
+        let [RemoteDesktopHelperEvent::Frame { frame }] = events.as_slice() else {
+            panic!("rearranging idle displays must publish their new positions");
+        };
+        assert_eq!(&frame.bytes[..4], &[0, 0, 255, 255]);
+        assert_eq!(&frame.bytes[8..12], &[255, 0, 0, 255]);
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::MouseMove { x: 3, y: 1 });
+        assert!(matches!(reqs.as_slice(), [HelperRequest::PointerPosition {
+            x: 1, y: 1, display_id: 0, ..
+        }]));
+    }
+
+    #[test]
+    fn spice_iso_remount_reuses_single_usbredir_channel_and_waits_for_confirmation() {
+        let mut bridge = SpiceSessionBridge::new(SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("spice.test", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 800,
+                height: 600,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        });
+        bridge.usbredir_channel_ids = vec![7];
+
+        // Mount first ISO: must send StartVirtualCdrom on channel 7 and NOT claim mounted prematurely.
+        let (reqs, events) = bridge.handle_host_request(RemoteDesktopHelperRequest::SpiceMountIso {
+            path: PathBuf::from("/tmp/a.iso"),
+        });
+        assert!(events.is_empty());
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::StartVirtualCdrom { channel_id: 7, .. }]
+        ));
+
+        // Helper confirms mount.
+        let (events, _) = bridge.handle_spice_event(HelperEvent::VirtualCdromState {
+            channel_id: 7,
+            mounted_name: Some("a.iso".into()),
+        });
+        assert!(matches!(
+            events.as_slice(),
+            [RemoteDesktopHelperEvent::SpiceIsoStateChanged {
+                mounted_name: Some(name)
+            }] if name == "a.iso"
+        ));
+
+        // Swap to second ISO on the SAME sole channel 7.
+        let (reqs, events) = bridge.handle_host_request(RemoteDesktopHelperRequest::SpiceMountIso {
+            path: PathBuf::from("/tmp/b.iso"),
+        });
+        assert!(events.is_empty());
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::StartVirtualCdrom { channel_id: 7, .. }]
+        ));
     }
 
     #[test]

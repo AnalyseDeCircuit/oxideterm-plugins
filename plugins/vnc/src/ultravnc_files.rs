@@ -28,6 +28,7 @@ const RFB_FILE_ACCEPT_HEADER: u8 = 9;
 const RFB_COMMAND: u8 = 10;
 const RFB_COMMAND_RETURN: u8 = 11;
 const RFB_FILE_TRANSFER_ACCESS: u8 = 14;
+const RFB_FILE_TRANSFER_PROTOCOL_VERSION: u8 = 17;
 
 const RFB_R_DIR_CONTENT: u8 = 1;
 const RFB_R_DRIVES_LIST: u8 = 2;
@@ -40,7 +41,9 @@ const RFB_C_FILE_DELETE: u8 = 2;
 const RFB_C_FILE_RENAME: u8 = 3;
 
 const WIN32_FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-const ULTRAVNC_FIND_DATA_HEADER_BYTES: usize = 36;
+// Win32/RFB_FIND_DATA fixed header before cFileName:
+// dwFileAttributes(4) + 3*FILETIME(24) + nFileSizeHigh(4) + nFileSizeLow(4) + 2*dwReserved(8) = 44.
+const ULTRAVNC_FIND_DATA_HEADER_BYTES: usize = 44;
 const MAX_ULTRAVNC_PAYLOAD_BYTES: usize = 256 * 1024;
 const MAX_ULTRAVNC_FILE_COUNT: usize = 128;
 const MAX_ULTRAVNC_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -214,8 +217,8 @@ impl UltraDownloadBatch {
             .map_err(|error| format!("UltraVNC download temporary file creation failed: {error}"))?;
         let mut payload = plan.entry.path.as_bytes().to_vec();
         payload.push(0);
-        // content_param = 1 enables zlib compression on server file packets.
-        let request = encode_ultravnc_packet(RFB_FILE_TRANSFER_REQUEST, 1, 0, &payload);
+        // LibVNCServer enables zlib compression on server file packets when size == 1.
+        let request = encode_ultravnc_packet(RFB_FILE_TRANSFER_REQUEST, 0, 1, &payload);
         self.current = Some(ActiveUltraDownloadFile {
             plan,
             temporary_file,
@@ -244,15 +247,30 @@ impl UltraUploadBatch {
         let item = self.pending.pop_front()?;
         let mut payload = item.remote_path.as_bytes().to_vec();
         payload.push(0);
-        let size = u32::try_from(item.size).unwrap_or(u32::MAX);
+        let size_low = item.size as u32;
+        let size_high = (item.size >> 32) as u32;
         self.current = Some(item);
-        Some(encode_ultravnc_packet(RFB_FILE_TRANSFER_OFFER, 0, size, &payload))
+        // UltraVNC/LibVNCServer rfbFileTransferOffer expects a 4-byte big-endian
+        // high file size immediately after the length-prefixed path payload.
+        let mut packet = encode_ultravnc_packet(RFB_FILE_TRANSFER_OFFER, 0, size_low, &payload);
+        push_be_u32(&mut packet, size_high);
+        Some(packet)
     }
 }
 
 #[derive(Default)]
+enum UltraPermission {
+    #[default]
+    Unknown,
+    Advertised,
+    Requested { request_id: String, path: String },
+    Granted,
+    Denied,
+}
+
+#[derive(Default)]
 pub(super) struct UltraVncFileSession {
-    enabled: bool,
+    permission: UltraPermission,
     pending_list: Option<PendingUltraList>,
     listings: HashMap<String, Vec<RemoteDesktopRemoteFileEntry>>,
     active_download: Option<UltraDownloadBatch>,
@@ -262,7 +280,26 @@ pub(super) struct UltraVncFileSession {
 
 impl UltraVncFileSession {
     pub(super) fn is_enabled(&self) -> bool {
-        self.enabled
+        matches!(self.permission, UltraPermission::Granted)
+    }
+
+    pub(super) fn can_request_permission(&self) -> bool {
+        matches!(self.permission, UltraPermission::Advertised | UltraPermission::Requested { .. })
+    }
+
+    pub(super) fn advertise(&mut self) -> bool {
+        if matches!(self.permission, UltraPermission::Unknown) {
+            self.permission = UltraPermission::Advertised;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn list_not_sent(&mut self) {
+        if matches!(self.permission, UltraPermission::Requested { .. }) {
+            self.permission = UltraPermission::Advertised;
+        }
+        self.pending_list = None;
     }
 
     pub(super) fn request_list(
@@ -270,7 +307,15 @@ impl UltraVncFileSession {
         request_id: String,
         path: String,
     ) -> Result<Vec<u8>, String> {
-        if !self.enabled {
+        if matches!(self.permission, UltraPermission::Advertised) {
+            if !path.is_empty() && path != "/" {
+                validate_ultravnc_remote_path(&path)?;
+            }
+            // Some servers disconnect on denied file access. Only ask on a user's first listing.
+            self.permission = UltraPermission::Requested { request_id, path };
+            return Ok(encode_ultravnc_packet(RFB_ABORT_FILE_TRANSFER, 2, 0, &[]));
+        }
+        if !self.is_enabled() {
             return Err("VNC server did not enable UltraVNC file transfer.".to_string());
         }
         if self.pending_list.is_some() {
@@ -300,7 +345,7 @@ impl UltraVncFileSession {
         destination: PathBuf,
         conflict_policy: RemoteDesktopFileConflictPolicy,
     ) -> Result<VncVendorFileActions, String> {
-        if !self.enabled {
+        if !self.is_enabled() {
             return Err("VNC server did not enable UltraVNC file transfer.".to_string());
         }
         if self.active_download.is_some() || self.canceling_download.is_some() {
@@ -419,7 +464,7 @@ impl UltraVncFileSession {
         paths: &[PathBuf],
         remote_directory: Option<&str>,
     ) -> Result<Vec<u8>, String> {
-        if !self.enabled {
+        if !self.is_enabled() {
             return Err("VNC server did not enable UltraVNC file transfer.".to_string());
         }
         if self.active_upload.is_some() {
@@ -505,17 +550,44 @@ impl UltraVncFileSession {
     ) -> Result<VncVendorFileActions, String> {
         let packet = read_ultravnc_packet(reader)?;
         match packet.content_type {
+            RFB_FILE_TRANSFER_PROTOCOL_VERSION if packet.content_param > 0 => {
+                Ok(VncVendorFileActions {
+                    capabilities_changed: self.advertise(),
+                    ..Default::default()
+                })
+            }
             RFB_FILE_TRANSFER_ACCESS => {
                 let mut actions = VncVendorFileActions::default();
-                let next_enabled = packet.content_param != 0;
-                if next_enabled != self.enabled {
-                    self.enabled = next_enabled;
-                    actions.capabilities_changed = true;
+                // LibVNCServer/UltraVNC signals permission via size (1 = permit, -1/0 = deny)
+                // with content_param == 0.
+                let next_enabled = packet.size == 1;
+                let next = if next_enabled { UltraPermission::Granted } else { UltraPermission::Denied };
+                let previous = std::mem::replace(&mut self.permission, next);
+                actions.capabilities_changed = matches!(previous, UltraPermission::Granted) != next_enabled
+                    || matches!(previous, UltraPermission::Requested { .. } | UltraPermission::Advertised);
+                if let UltraPermission::Requested { request_id, path } = previous {
+                    if next_enabled {
+                        actions.messages.push(self.request_list(request_id, path)?);
+                    } else {
+                        actions.events.push(RemoteDesktopHelperEvent::VncRemoteFileListFailed { request_id });
+                    }
                 }
                 Ok(actions)
             }
             RFB_DIR_PACKET => self.handle_dir_packet(packet),
-            RFB_FILE_HEADER => self.handle_file_header(packet),
+            RFB_FILE_HEADER => {
+                // On success (size != -1), LibVNCServer/UltraVNC writes a trailing 4-byte
+                // big-endian high file size outside the packet length field.
+                let size_high = if packet.size == u32::MAX {
+                    None
+                } else {
+                    let bytes = read_exact_array::<4, _>(reader).map_err(|error| {
+                        format!("UltraVNC file header high size read failed: {error}")
+                    })?;
+                    Some(be_u32(&bytes))
+                };
+                self.handle_file_header(packet, size_high)
+            }
             RFB_FILE_PACKET => self.handle_file_packet(packet),
             RFB_END_OF_FILE => self.handle_end_of_file(),
             RFB_ABORT_FILE_TRANSFER => Ok(self.handle_abort()),
@@ -582,9 +654,12 @@ impl UltraVncFileSession {
             }
             RFB_A_DIRECTORY => {
                 if packet.payload.len() > ULTRAVNC_FIND_DATA_HEADER_BYTES {
-                    let attrs = be_u32(&packet.payload[0..4]);
-                    let size_high = u64::from(be_u32(&packet.payload[28..32]));
-                    let size_low = u64::from(be_u32(&packet.payload[32..36]));
+                    // RFB_FIND_DATA uses Win32/Intel little-endian 32-bit fields.
+                    let attrs = u32::from_le_bytes(packet.payload[0..4].try_into().unwrap());
+                    let size_high =
+                        u64::from(u32::from_le_bytes(packet.payload[28..32].try_into().unwrap()));
+                    let size_low =
+                        u64::from(u32::from_le_bytes(packet.payload[32..36].try_into().unwrap()));
                     let size = (size_high << 32) | size_low;
                     let name_bytes = &packet.payload[ULTRAVNC_FIND_DATA_HEADER_BYTES..];
                     let name_end = name_bytes
@@ -621,24 +696,34 @@ impl UltraVncFileSession {
     fn handle_file_header(
         &mut self,
         packet: UltraVncPacket,
+        size_high: Option<u32>,
     ) -> Result<VncVendorFileActions, String> {
         let Some(download) = self.active_download.as_mut() else {
             return Ok(VncVendorFileActions::default());
         };
-        if u64::from(packet.size) > MAX_ULTRAVNC_FILE_BYTES {
+        let Some(size_high) = size_high else {
+            return Ok(self.fail_active_download(RemoteDesktopFileTransferFailureKind::Remote));
+        };
+        let full_size = (u64::from(size_high) << 32) | u64::from(packet.size);
+        if full_size > MAX_ULTRAVNC_FILE_BYTES {
             let mut actions = self.fail_active_download(RemoteDesktopFileTransferFailureKind::Remote);
             actions.messages.push(encode_ultravnc_packet(
-                RFB_ABORT_FILE_TRANSFER,
+                RFB_FILE_HEADER,
                 0,
-                0,
+                u32::MAX,
                 &[],
             ));
             return Ok(actions);
         }
         if let Some(current) = download.current.as_mut() {
-            current.expected_bytes = Some(u64::from(packet.size));
+            current.expected_bytes = Some(full_size);
         }
-        Ok(VncVendorFileActions::default())
+        // Acknowledge the server's file header so it starts streaming rfbFilePacket chunks.
+        Ok(VncVendorFileActions {
+            messages: vec![encode_ultravnc_packet(RFB_FILE_HEADER, 0, 0, &[])],
+            events: Vec::new(),
+            capabilities_changed: false,
+        })
     }
 
     fn handle_file_packet(
@@ -655,7 +740,8 @@ impl UltraVncFileSession {
             return Ok(VncVendorFileActions::default());
         };
         let remaining = MAX_ULTRAVNC_FILE_BYTES.saturating_sub(current.received_bytes);
-        let decoded = if packet.content_param != 0 {
+        // UltraVNC/LibVNCServer signals compressed file chunks via size != 0 (0 = raw, 1 = zlib).
+        let decoded = if packet.size != 0 {
             let mut inflater = ZlibDecoder::new(packet.payload.as_slice()).take(remaining + 1);
             let mut out = Vec::new();
             if inflater.read_to_end(&mut out).is_err() {
@@ -840,15 +926,15 @@ impl UltraVncFileSession {
             if let Some(compressed) = compressed {
                 actions.messages.push(encode_ultravnc_packet(
                     RFB_FILE_PACKET,
+                    0,
                     1,
-                    read as u32,
                     &compressed,
                 ));
             } else {
                 actions.messages.push(encode_ultravnc_packet(
                     RFB_FILE_PACKET,
                     0,
-                    read as u32,
+                    0,
                     chunk,
                 ));
             }
@@ -875,6 +961,13 @@ impl UltraVncFileSession {
 
     fn handle_abort(&mut self) -> VncVendorFileActions {
         let mut actions = VncVendorFileActions::default();
+        if matches!(self.permission, UltraPermission::Requested { .. })
+            && let UltraPermission::Requested { request_id, .. } =
+                std::mem::replace(&mut self.permission, UltraPermission::Denied)
+        {
+            actions.capabilities_changed = true;
+            actions.events.push(RemoteDesktopHelperEvent::VncRemoteFileListFailed { request_id });
+        }
         self.canceling_download = None;
         if let Some(download) = self.active_download.take() {
             actions
@@ -977,17 +1070,48 @@ mod tests {
     fn ultravnc_access_activates_session_and_lists_drives_and_directory() {
         let mut session = UltraVncFileSession::default();
         assert!(!session.is_enabled());
+        assert!(session.request_list("unknown".into(), String::new()).is_err());
+        assert!(session.advertise());
+        let probe = session.request_list("denied".into(), String::new()).unwrap();
+        assert_eq!(probe, [7, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
-        let access = encode_ultravnc_packet(RFB_FILE_TRANSFER_ACCESS, 1, 0, &[]);
+        // Raw LibVNCServer rfbFileTransferAccess Deny packet: content_param=0, size=-1 (0xFFFFFFFF), len=0.
+        let deny_wire: [u8; 11] = [
+            RFB_FILE_TRANSFER_ACCESS,
+            0,
+            0,
+            0xff,
+            0xff,
+            0xff,
+            0xff,
+            0,
+            0,
+            0,
+            0,
+        ];
+        let deny_actions = session
+            .observe_server_message(&mut Cursor::new(&deny_wire))
+            .unwrap();
+        assert!(deny_actions.capabilities_changed);
+        assert!(matches!(deny_actions.events.as_slice(), [RemoteDesktopHelperEvent::VncRemoteFileListFailed { request_id }] if request_id == "denied"));
+        assert!(!session.advertise());
+        assert!(!session.is_enabled());
+
+        let mut session = UltraVncFileSession::default();
+        let version = [RFB_FILE_TRANSFER_PROTOCOL_VERSION, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(session.observe_server_message(&mut version.as_slice()).unwrap().capabilities_changed);
+        session.request_list("req-1".into(), String::new()).unwrap();
+        // Raw LibVNCServer rfbFileTransferAccess Permit packet: content_param=0, size=1, len=0.
+        let permit_wire: [u8; 11] = [RFB_FILE_TRANSFER_ACCESS, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
         let actions = session
-            .observe_server_message(&mut Cursor::new(&access[1..]))
+            .observe_server_message(&mut Cursor::new(&permit_wire))
             .unwrap();
         assert!(actions.capabilities_changed);
         assert!(session.is_enabled());
 
         // Request root drives list.
-        let req = session.request_list("req-1".into(), String::new()).unwrap();
-        let req_pkt = read_wire_after_type(&req);
+        let [req] = actions.messages.as_slice() else { panic!("permission must resume the listing"); };
+        let req_pkt = read_wire_after_type(req);
         assert_eq!(req_pkt.content_type, RFB_DIR_CONTENT_REQUEST);
         assert_eq!(req_pkt.content_param, RFB_R_DRIVES_LIST);
 
@@ -1015,7 +1139,7 @@ mod tests {
         assert_eq!(req_pkt.payload, b"C:\\Docs\\\0");
 
         let mut entry_payload = vec![0u8; ULTRAVNC_FIND_DATA_HEADER_BYTES];
-        entry_payload[32..36].copy_from_slice(&12u32.to_be_bytes());
+        entry_payload[32..36].copy_from_slice(&12u32.to_le_bytes());
         entry_payload.extend_from_slice(b"hello.txt\0");
         let item_pkt = encode_ultravnc_packet(RFB_DIR_PACKET, RFB_A_DIRECTORY, 0, &entry_payload);
         assert!(
@@ -1025,6 +1149,13 @@ mod tests {
                 .events
                 .is_empty()
         );
+        let mut dir_payload = vec![0u8; ULTRAVNC_FIND_DATA_HEADER_BYTES];
+        dir_payload[0..4].copy_from_slice(&WIN32_FILE_ATTRIBUTE_DIRECTORY.to_le_bytes());
+        dir_payload.extend_from_slice(b"sub\0");
+        let dir_pkt = encode_ultravnc_packet(RFB_DIR_PACKET, RFB_A_DIRECTORY, 0, &dir_payload);
+        session
+            .observe_server_message(&mut Cursor::new(&dir_pkt[1..]))
+            .unwrap();
         let end_pkt = encode_ultravnc_packet(RFB_DIR_PACKET, 0, 0, &[]);
         let actions = session
             .observe_server_message(&mut Cursor::new(&end_pkt[1..]))
@@ -1033,18 +1164,20 @@ mod tests {
         else {
             panic!("expected VncRemoteFilesListed");
         };
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "hello.txt");
         assert_eq!(entries[0].path, "C:\\Docs\\hello.txt");
         assert_eq!(entries[0].size, Some(12));
+        assert_eq!(entries[1].name, "sub");
+        assert_eq!(entries[1].kind, RemoteDesktopRemoteFileKind::Directory);
     }
 
     #[test]
     fn ultravnc_download_inflates_zlib_chunks_and_commits_atomically() {
         let mut session = UltraVncFileSession::default();
-        let access = encode_ultravnc_packet(RFB_FILE_TRANSFER_ACCESS, 1, 0, &[]);
+        let access: [u8; 11] = [RFB_FILE_TRANSFER_ACCESS, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
         session
-            .observe_server_message(&mut Cursor::new(&access[1..]))
+            .observe_server_message(&mut Cursor::new(&access))
             .unwrap();
         session.listings.insert(
             "C:\\Docs".into(),
@@ -1067,17 +1200,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(start.messages.len(), 1);
-        assert_eq!(read_wire_after_type(&start.messages[0]).content_type, RFB_FILE_TRANSFER_REQUEST);
+        let req_pkt = read_wire_after_type(&start.messages[0]);
+        assert_eq!(req_pkt.content_type, RFB_FILE_TRANSFER_REQUEST);
+        assert_eq!(req_pkt.size, 1);
 
-        let hdr = encode_ultravnc_packet(RFB_FILE_HEADER, 0, 11, b"report.txt\0");
-        session
+        let mut hdr = encode_ultravnc_packet(RFB_FILE_HEADER, 0, 11, b"report.txt\0");
+        push_be_u32(&mut hdr, 0);
+        let hdr_actions = session
             .observe_server_message(&mut Cursor::new(&hdr[1..]))
             .unwrap();
+        assert_eq!(hdr_actions.messages.len(), 1);
+        let ack_pkt = read_wire_after_type(&hdr_actions.messages[0]);
+        assert_eq!(ack_pkt.content_type, RFB_FILE_HEADER);
+        assert_eq!(ack_pkt.size, 0);
 
         let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
         enc.write_all(b"hello world").unwrap();
         let compressed = enc.finish().unwrap();
-        let data = encode_ultravnc_packet(RFB_FILE_PACKET, 1, 11, &compressed);
+        let data = encode_ultravnc_packet(RFB_FILE_PACKET, 0, 1, &compressed);
         session
             .observe_server_message(&mut Cursor::new(&data[1..]))
             .unwrap();
@@ -1097,9 +1237,9 @@ mod tests {
     #[test]
     fn ultravnc_upload_offers_streams_chunks_on_accept_and_completes() {
         let mut session = UltraVncFileSession::default();
-        let access = encode_ultravnc_packet(RFB_FILE_TRANSFER_ACCESS, 1, 0, &[]);
+        let access: [u8; 11] = [RFB_FILE_TRANSFER_ACCESS, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
         session
-            .observe_server_message(&mut Cursor::new(&access[1..]))
+            .observe_server_message(&mut Cursor::new(&access))
             .unwrap();
         session.listings.insert("C:\\Upload".into(), Vec::new());
 
@@ -1111,10 +1251,14 @@ mod tests {
         let offer = session
             .start_upload("up-1", &[src_file.clone()], Some("C:\\Upload"))
             .unwrap();
-        let offer_pkt = read_wire_after_type(&offer);
+        let mut offer_cursor = Cursor::new(&offer[1..]);
+        let offer_pkt = read_ultravnc_packet(&mut offer_cursor).unwrap();
         assert_eq!(offer_pkt.content_type, RFB_FILE_TRANSFER_OFFER);
         assert_eq!(offer_pkt.size, 4096);
         assert_eq!(offer_pkt.payload, b"C:\\Upload\\payload.bin\0");
+        let high_size = read_exact_array::<4, _>(&mut offer_cursor).unwrap();
+        assert_eq!(be_u32(&high_size), 0);
+        assert_eq!(offer_cursor.position() as usize, offer.len() - 1);
 
         let accept = encode_ultravnc_packet(RFB_FILE_ACCEPT_HEADER, 0, 0, &[]);
         let actions = session
@@ -1123,7 +1267,8 @@ mod tests {
         assert!(actions.messages.len() >= 2);
         let data_pkt = read_wire_after_type(&actions.messages[0]);
         assert_eq!(data_pkt.content_type, RFB_FILE_PACKET);
-        assert_eq!(data_pkt.content_param, 1); // compressible payload uses zlib
+        assert_eq!(data_pkt.content_param, 0);
+        assert_eq!(data_pkt.size, 1); // compressible payload uses zlib (size == 1)
         let mut decoded = Vec::new();
         ZlibDecoder::new(data_pkt.payload.as_slice())
             .read_to_end(&mut decoded)

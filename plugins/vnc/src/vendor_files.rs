@@ -18,6 +18,7 @@ use super::*;
 const TIGHT_VENDOR: [u8; 4] = *b"TGHT";
 const MAX_TIGHT_CAPABILITIES: usize = 256;
 const MAX_VNC_FILE_COUNT: usize = 128;
+const MAX_VNC_LIST_ENTRIES: usize = 10_000;
 const MAX_VNC_FILE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_VNC_FILE_NAME_BYTES: usize = 255;
 const MAX_VNC_REMOTE_PATH_BYTES: usize = 4095;
@@ -229,8 +230,26 @@ impl VncVendorFileSession {
         }
     }
 
-    pub(super) fn ultravnc_enabled(&self) -> bool {
-        self.ultravnc.is_enabled()
+    pub(super) fn update_ultravnc_capabilities(&self, snapshot: &mut NegotiatedCapabilities) {
+        let status = known_capability(self.ultravnc.is_enabled());
+        snapshot.vendor_files = known_capability(self.ultravnc.can_request_permission() || self.ultravnc.is_enabled());
+        snapshot.vendor_file_list = if self.ultravnc.can_request_permission() {
+            NegotiatedCapabilityStatus::Unknown
+        } else {
+            status
+        };
+        snapshot.vendor_file_download = status;
+        snapshot.vendor_file_upload = status;
+        snapshot.vendor_directory_upload = status;
+    }
+
+    pub(super) fn advertise_ultravnc(&mut self) -> bool {
+        self.accepts_server_message(ULTRAVNC_FILE_TRANSFER_MESSAGE_TYPE) && self.ultravnc.advertise()
+    }
+
+    pub(super) fn list_not_sent(&mut self) {
+        self.pending_list = None;
+        self.ultravnc.list_not_sent();
     }
 
     pub(super) fn cancel_upload(&mut self, transfer_id: String) -> Option<Vec<u8>> {
@@ -251,7 +270,7 @@ impl VncVendorFileSession {
         request_id: String,
         path: String,
     ) -> Result<Vec<u8>, String> {
-        if self.ultravnc.is_enabled() {
+        if self.accepts_server_message(ULTRAVNC_FILE_TRANSFER_MESSAGE_TYPE) {
             return self.ultravnc.request_list(request_id, path);
         }
         if !self.capabilities.list {
@@ -510,9 +529,8 @@ impl VncVendorFileSession {
         let entry_count = usize::from(be_u16(&header[1..3]));
         let names_size = usize::from(be_u16(&header[3..5]));
         let wire_names_size = usize::from(be_u16(&header[5..7]));
-        if entry_count > MAX_VNC_FILE_COUNT {
-            return Err("VNC file list exceeds the helper entry limit.".to_string());
-        }
+        // Always consume the full bounded wire payload first so large directories
+        // or malformed listings never desynchronize and disconnect the desktop.
         let metadata_size = entry_count
             .checked_mul(8)
             .ok_or_else(|| "VNC file list metadata size overflowed.".to_string())?;
@@ -521,7 +539,7 @@ impl VncVendorFileSession {
         let wire_names = read_exact_vec(reader, wire_names_size)
             .map_err(|error| format!("VNC file list names read failed: {error}"))?;
         let Some(pending) = self.pending_list.take() else {
-            return Err("VNC server sent a file list without an active request.".to_string());
+            return Ok(VncVendorFileActions::default());
         };
         if flags & 0x80 != 0 {
             return Ok(VncVendorFileActions {
@@ -533,21 +551,42 @@ impl VncVendorFileSession {
             });
         }
 
-        let names = decode_file_list_names(&wire_names, names_size)?;
+        let Ok(names) = decode_file_list_names(&wire_names, names_size) else {
+            return Ok(VncVendorFileActions {
+                messages: Vec::new(),
+                events: vec![RemoteDesktopHelperEvent::VncRemoteFileListFailed {
+                    request_id: pending.request_id,
+                }],
+                capabilities_changed: false,
+            });
+        };
         let mut name_offset = 0usize;
-        let mut entries = Vec::with_capacity(entry_count);
+        let mut entries = Vec::with_capacity(entry_count.min(MAX_VNC_LIST_ENTRIES));
         for index in 0..entry_count {
             let remaining = &names[name_offset..];
-            let name_size = remaining
-                .iter()
-                .position(|byte| *byte == 0)
-                .ok_or_else(|| "VNC file list entry name is not terminated.".to_string())?;
-            let name = std::str::from_utf8(&remaining[..name_size])
-                .map_err(|_| "VNC file list entry name is not valid UTF-8.".to_string())?;
-            validate_remote_file_name(name)?;
+            let Some(name_size) = remaining.iter().position(|byte| *byte == 0) else {
+                return Ok(VncVendorFileActions {
+                    messages: Vec::new(),
+                    events: vec![RemoteDesktopHelperEvent::VncRemoteFileListFailed {
+                        request_id: pending.request_id,
+                    }],
+                    capabilities_changed: false,
+                });
+            };
+            let raw_name = &remaining[..name_size];
             name_offset = name_offset
                 .checked_add(name_size + 1)
                 .ok_or_else(|| "VNC file list name offset overflowed.".to_string())?;
+
+            if entries.len() >= MAX_VNC_LIST_ENTRIES {
+                continue;
+            }
+            let Ok(name) = std::str::from_utf8(raw_name) else {
+                continue;
+            };
+            if validate_remote_file_name(name).is_err() {
+                continue;
+            }
 
             let metadata_offset = index * 8;
             let size = be_u32(&metadata[metadata_offset..metadata_offset + 4]);
@@ -565,9 +604,6 @@ impl VncVendorFileSession {
                 modified_seconds: (kind == RemoteDesktopRemoteFileKind::File)
                     .then_some(u64::from(modified_seconds)),
             });
-        }
-        if name_offset != names.len() {
-            return Err("VNC file list contains trailing name data.".to_string());
         }
         self.listings.insert(pending.path.clone(), entries.clone());
         Ok(VncVendorFileActions {
@@ -1248,6 +1284,43 @@ mod tests {
                 if path.is_empty()
                     && entries[0].kind == RemoteDesktopRemoteFileKind::Directory
                     && entries[1].path == "report.txt"
+        ));
+    }
+
+    #[test]
+    fn file_list_with_more_than_128_entries_succeeds_without_disconnect() {
+        let mut session = VncVendorFileSession::new(TightFileCapabilities::from_interaction(
+            &full_file_capabilities(),
+        ));
+        session
+            .request_list("large".to_string(), "/var".to_string())
+            .unwrap();
+
+        let count = 135usize;
+        let mut names = Vec::new();
+        let mut metadata = Vec::new();
+        for i in 0..count {
+            names.extend_from_slice(format!("f{i}.txt\0").as_bytes());
+            push_be_u32(&mut metadata, i as u32);
+            push_be_u32(&mut metadata, 100);
+        }
+        let mut response = Vec::new();
+        response.push(0x10);
+        push_be_u16(&mut response, count as u16);
+        push_be_u16(&mut response, names.len() as u16);
+        push_be_u16(&mut response, names.len() as u16);
+        response.extend_from_slice(&metadata);
+        response.extend_from_slice(&names);
+
+        let mut slice = response.as_slice();
+        let actions = session
+            .observe_server_message(FILE_LIST_DATA.code as u8, &mut slice)
+            .unwrap();
+        assert!(slice.is_empty());
+        assert!(matches!(
+            actions.events.as_slice(),
+            [RemoteDesktopHelperEvent::VncRemoteFilesListed { path, entries, .. }]
+                if path == "/var" && entries.len() == count && entries[134].name == "f134.txt"
         ));
     }
 

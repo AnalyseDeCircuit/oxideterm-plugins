@@ -24,9 +24,6 @@ impl OpenNode {
         }
     }
 
-    fn is_dir(&self) -> bool {
-        matches!(self, Self::Directory { .. })
-    }
 }
 
 struct OpenHandle {
@@ -44,6 +41,145 @@ pub(super) struct SharedFolder {
 
 fn is_root(path: &Path) -> bool {
     path == Path::new(".")
+}
+
+const DELETE_SLOT_PREFIX: &str = ".oxideterm-delete-";
+
+fn is_delete_slot(name: &str) -> bool {
+    cfg!(unix) && name.get(..DELETE_SLOT_PREFIX.len()).is_some_and(|prefix|
+        prefix.eq_ignore_ascii_case(DELETE_SLOT_PREFIX)
+            && uuid::Uuid::try_parse(&name[DELETE_SLOT_PREFIX.len()..]).is_ok())
+}
+
+#[cfg(windows)]
+fn windows_handle_identity(
+    raw_handle: std::os::windows::io::RawHandle,
+) -> io::Result<(u32, u32, u32)> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(raw_handle as _, &mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
+}
+
+#[cfg(windows)]
+fn delete_open_node(root: &Dir, node: OpenNode, path: &Path) -> io::Result<()> {
+    use cap_std::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
+        SetFileInformationByHandle,
+    };
+
+    let mut options = OpenOptions::new();
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let pin = match node {
+        OpenNode::File(file) => file,
+        OpenNode::Directory { dir, search } => {
+            // cap-std directory and enumeration handles deny delete sharing. Keep
+            // the same object alive with a metadata handle while releasing them.
+            let pin = root.open_with(path, options.access_mode(FILE_READ_ATTRIBUTES))?;
+            if windows_handle_identity(pin.as_raw_handle())?
+                != windows_handle_identity(dir.as_raw_handle())?
+            {
+                return Ok(());
+            }
+            drop(search);
+            drop(dir);
+            pin
+        }
+    };
+    options
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    let target = root.open_with(path, &options)?;
+    if windows_handle_identity(target.as_raw_handle())? != windows_handle_identity(pin.as_raw_handle())?
+    {
+        return Ok(());
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // The verified handle is the deletion target; there is no final lookup by name.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            target.as_raw_handle().cast(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn delete_open_node(root: &Dir, node: OpenNode, path: &Path) -> io::Result<()> {
+    use cap_std::fs::{DirBuilder, DirBuilderExt as _, MetadataExt as _};
+    use rustix::fs::{renameat_with, RenameFlags};
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(parent) => root.open_dir(parent)?,
+        None => root.try_clone()?,
+    };
+    let open = node.metadata()?;
+    let current = parent.symlink_metadata(name)?;
+    if (current.dev(), current.ino()) != (open.dev(), open.ino()) {
+        return Ok(());
+    }
+
+    // POSIX unlinkat has no expected-inode parameter. Move the candidate away
+    // from the editor's live pathname before deciding which object to unlink.
+    let slot = format!("{DELETE_SLOT_PREFIX}{}", uuid::Uuid::new_v4());
+    parent.create_dir_with(&slot, DirBuilder::new().mode(0o700))?;
+    let result = (|| -> io::Result<()> {
+        let private = parent.open_dir(&slot)?;
+        renameat_with(&parent, name, &private, name, RenameFlags::NOREPLACE)?;
+        finish_staged_delete(&parent, &private, name, &open)
+    })();
+    // Only remove an empty slot; a failed rollback must not discard its contents.
+    let cleanup = parent.remove_dir(&slot);
+    result.and(cleanup)
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn finish_staged_delete(
+    parent: &Dir, private: &Dir, name: &std::ffi::OsStr, open: &Metadata,
+) -> io::Result<()> {
+    use cap_std::fs::MetadataExt as _;
+    use rustix::fs::{renameat_with, RenameFlags};
+    let removed = private.symlink_metadata(name).and_then(|meta| {
+        if (meta.dev(), meta.ino()) != (open.dev(), open.ino()) {
+            return Ok(false);
+        }
+        if open.is_dir() {
+            private.remove_dir(name)?;
+        } else {
+            private.remove_file(name)?;
+        }
+        Ok(true)
+    });
+    if matches!(removed, Ok(true)) {
+        return Ok(());
+    }
+    // On a rollback collision, both the new save and the staged file keep their contents.
+    renameat_with(private, name, parent, name, RenameFlags::NOREPLACE)?;
+    removed.map(|_| ())
+}
+
+#[cfg(not(any(windows, target_vendor = "apple", target_os = "linux", target_os = "android")))]
+fn delete_open_node(_: &Dir, _: OpenNode, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 impl SharedFolder {
@@ -135,6 +271,9 @@ impl SharedFolder {
                 }
                 CreateDisposition::FILE_OPEN_IF => {
                     if existing.is_none() {
+                        if !self.writable {
+                            return Err(NtStatus::ACCESS_DENIED);
+                        }
                         self.root.create_dir(&relative).map_err(status)?;
                         Information::FILE_CREATED
                     } else {
@@ -267,7 +406,7 @@ impl SharedFolder {
             let Ok(name) = item.file_name().into_string() else {
                 continue;
             };
-            if !name_matches(pattern, &name.to_lowercase()) {
+            if is_delete_slot(&name) || !name_matches(pattern, &name.to_lowercase()) {
                 continue;
             }
             let Ok(meta) = dir.symlink_metadata(&name) else {
@@ -340,9 +479,19 @@ impl SharedFolder {
                 else {
                     return NtStatus::INVALID_HANDLE;
                 };
-                file.set_len(len)
-                    .map(|()| NtStatus::SUCCESS)
-                    .unwrap_or_else(status)
+                let current_len = match file.metadata() {
+                    Ok(meta) => meta.len(),
+                    Err(err) => return status(err),
+                };
+                // Per NT FileAllocationInformation semantics, shrinking allocation
+                // truncates EOF, while growing allocation must never extend EOF.
+                if len < current_len {
+                    file.set_len(len)
+                        .map(|()| NtStatus::SUCCESS)
+                        .unwrap_or_else(status)
+                } else {
+                    NtStatus::SUCCESS
+                }
             }
             FileInformationClass::Disposition(info) => {
                 let Some(handle) = self.handles.get_mut(&file_id) else {
@@ -389,11 +538,18 @@ impl SharedFolder {
                 }
                 NtStatus::SUCCESS
             }
-            FileInformationClass::Basic(_) => {
-                if self.handles.contains_key(&file_id) {
+            FileInformationClass::Basic(info) => {
+                if !self.handles.contains_key(&file_id) {
+                    NtStatus::INVALID_HANDLE
+                } else if info.creation_time == 0
+                    && info.last_access_time == 0
+                    && info.last_write_time == 0
+                    && info.change_time == 0
+                    && info.file_attributes.is_empty()
+                {
                     NtStatus::SUCCESS
                 } else {
-                    NtStatus::INVALID_HANDLE
+                    NtStatus::NOT_SUPPORTED
                 }
             }
             _ => NtStatus::NOT_SUPPORTED,
@@ -416,17 +572,8 @@ impl SharedFolder {
             }
             DeviceCloseRequest(r) => {
                 let code = if let Some(handle) = self.handles.remove(&r.device_io_request.file_id) {
-                    let was_dir = handle.node.is_dir();
-                    let delete_on_close = handle.delete_on_close;
-                    let path = handle.path;
-                    drop(handle.node);
-                    if self.writable && delete_on_close && !is_root(&path) {
-                        let res = if was_dir {
-                            self.root.remove_dir(&path)
-                        } else {
-                            self.root.remove_file(&path)
-                        };
-                        match res {
+                    if self.writable && handle.delete_on_close && !is_root(&handle.path) {
+                        match delete_open_node(&self.root, handle.node, &handle.path) {
                             Ok(()) => NtStatus::SUCCESS,
                             Err(err) if err.kind() == io::ErrorKind::NotFound => NtStatus::SUCCESS,
                             Err(err) => status(err),
@@ -710,7 +857,7 @@ fn relative_path(wire: &str) -> Result<PathBuf, NtStatus> {
     }
     let mut path = PathBuf::new();
     for part in wire.split('\\') {
-        if part.is_empty() || part == "." || part == ".." || part.contains(['/', ':', '\0']) {
+        if part.is_empty() || part == "." || part == ".." || is_delete_slot(part) || part.contains(['/', ':', '\0']) {
             return Err(NtStatus::OBJECT_NAME_INVALID);
         }
         path.push(part);
@@ -955,5 +1102,41 @@ mod tests {
             }),
             NtStatus::ACCESS_DENIED
         );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn unix_delete_preserves_replacements_and_restores_nonempty_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Dir::open_ambient_dir(tmp.path(), cap_std::ambient_authority()).unwrap();
+        let name = Path::new("report");
+        root.write(name, b"first").unwrap();
+        let old = OpenNode::File(root.open(name).unwrap());
+        root.rename(name, &root, "saved").unwrap();
+        root.write(name, b"later").unwrap();
+        delete_open_node(&root, old, name).unwrap();
+        assert_eq!(root.read(name).unwrap(), b"later");
+        assert_eq!(root.read("saved").unwrap(), b"first");
+
+        root.create_dir("folder").unwrap();
+        root.write("folder/keep", b"keep").unwrap();
+        let dir = OpenNode::Directory { dir: root.open_dir("folder").unwrap(), search: None };
+        assert_eq!(delete_open_node(&root, dir, Path::new("folder")).unwrap_err().kind(),
+                   io::ErrorKind::DirectoryNotEmpty);
+        assert_eq!(root.read("folder/keep").unwrap(), b"keep");
+        assert!(!root.entries().unwrap().any(|e| is_delete_slot(&e.unwrap().file_name().to_string_lossy())));
+
+        // Recreate the two names after a save won the race at rename, followed
+        // by another save to the original name before rollback.
+        let pinned = root.open("saved").unwrap();
+        root.create_dir("staging").unwrap();
+        let staging = root.open_dir("staging").unwrap();
+        root.rename(name, &staging, name).unwrap();
+        root.write(name, b"newest").unwrap();
+        let error = finish_staged_delete(&root, &staging, name.as_os_str(), &pinned.metadata().unwrap())
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(staging.read(name).unwrap(), b"later");
+        assert_eq!(root.read(name).unwrap(), b"newest");
     }
 }

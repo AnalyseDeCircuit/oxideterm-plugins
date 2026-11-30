@@ -23,6 +23,7 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         .map_err(|error| format!("RDP bitmap codec setup failed: {error}"))?;
     let (connection_type, performance_flags) =
         rdp_network_profile_config(config.session_options.rdp.network_profile);
+    #[allow(deprecated)]
     let connector = connector::Config {
         // A smart-card placeholder prevents IronRDP from emitting the
         // username-derived mstshash cookie during certificate preflight.
@@ -37,8 +38,14 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         enable_credssp: true,
         enable_standard_rdp_security: false,
         desktop_size: connector::DesktopSize { width, height },
+        monitor_layout: None,
         desktop_scale_factor: config.scale_factor,
-        keyboard_type: KeyboardType::IbmEnhanced,
+        desktop_physical_size: None,
+        desktop_orientation: None,
+        device_scale_factor: None,
+        monitor_extended_layout: None,
+        relative_mouse_input: false,
+        keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
         keyboard_layout: 0,
         keyboard_functional_keys_count: 12,
@@ -55,12 +62,20 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         client_dir: "C:\\Windows\\System32\\mstscax.dll".to_string(),
         alternate_shell: config.session_options.rdp.alternate_shell.clone(),
         work_dir: config.session_options.rdp.work_dir.clone(),
+        remote_application_mode: false,
+        rail_support_level: ironrdp::pdu::rdp::capability_sets::RailSupportLevel::empty(),
         platform: current_platform_type(),
         hardware_id: None,
         license_cache: None,
         request_data: None,
         autologon: false,
         enable_audio_playback: config.session_options.audio.playback,
+        enable_audio_capture: config.session_options.audio.capture,
+        audio_playback_mode: Some(if config.session_options.audio.playback {
+            connector::AudioPlaybackMode::Client
+        } else {
+            connector::AudioPlaybackMode::Disabled
+        }),
         enable_server_pointer: true,
         pointer_software_rendering: false,
         multitransport_flags: None,
@@ -68,6 +83,7 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         compression_type: Some(CompressionType::Rdp61),
         performance_flags,
         timezone_info: TimezoneInfo::default(),
+        rdp_version: ironrdp::pdu::gcc::RdpVersion::V5_PLUS,
     };
     log_rdp_client_graphics_config(&connector);
 

@@ -77,6 +77,15 @@ pub(super) fn write_vnc_owned_message(
         })
 }
 
+pub(super) fn write_vnc_owned_message_blocking(
+    writer: &SharedVncWriter,
+    message: Vec<u8>,
+) -> Result<(), String> {
+    writer
+        .send(VncIoCommand::Write(message))
+        .map_err(|_| "VNC I/O command owner is unavailable.".to_string())
+}
+
 pub(super) fn send_event(
     writer: &SharedEventWriter,
     event: RemoteDesktopHelperEvent,

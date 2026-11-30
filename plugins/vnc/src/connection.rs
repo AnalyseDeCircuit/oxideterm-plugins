@@ -162,7 +162,10 @@ impl VncConnection {
             audio: Arc::new(Mutex::new(QemuAudioSession::new(
                 config.session_options.audio.playback,
             ))),
-            clipboard: Arc::new(Mutex::new(VncClipboardSession::default())),
+            clipboard: Arc::new(Mutex::new(VncClipboardSession::new(
+                config.session_options.clipboard.text,
+                config.session_options.clipboard.images,
+            ))),
             vendor_files: Arc::new(Mutex::new(VncVendorFileSession::new(file_capabilities))),
             capabilities,
             desktop_resize,
@@ -289,6 +292,29 @@ impl VncConnection {
         self.send_key(event.keysym, event.down)
     }
 
+    pub(super) fn send_key_events_batched(&self, events: &[VncKeyEvent]) -> Result<(), String> {
+        const EVENTS_PER_BATCH: usize = 512;
+        let use_extended = self.session_state.qemu_extended_key_event_support()
+            == NegotiatedCapabilityStatus::Supported;
+        for chunk in events.chunks(EVENTS_PER_BATCH) {
+            let mut batch = Vec::with_capacity(chunk.len() * 8);
+            for &event in chunk {
+                if use_extended && let Some(message) = qemu_extended_key_event_message(event) {
+                    batch.extend_from_slice(&message);
+                } else {
+                    batch.extend_from_slice(&vnc_standard_key_event_message(
+                        event.keysym,
+                        event.down,
+                    ));
+                }
+            }
+            if !batch.is_empty() {
+                write_vnc_owned_message_blocking(&self.writer, batch)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn synchronize_lock_keys(
         &self,
         target: RemoteDesktopLockKeys,
@@ -372,12 +398,12 @@ impl VncConnection {
         request_id: String,
         path: String,
     ) -> Result<(), String> {
-        let message = self
+        let mut files = self
             .vendor_files
             .lock()
-            .map_err(|_| "VNC file transfer state lock is poisoned.".to_string())?
-            .request_list(request_id, path)?;
-        write_vnc_owned_message(&self.writer, message)
+            .map_err(|_| "VNC file transfer state lock is poisoned.".to_string())?;
+        let message = files.request_list(request_id, path)?;
+        write_vnc_owned_message(&self.writer, message).inspect_err(|_| files.list_not_sent())
     }
 
     pub(super) fn download_remote_files(
@@ -453,7 +479,7 @@ impl VncConnection {
     }
 }
 
-fn known_capability(supported: bool) -> NegotiatedCapabilityStatus {
+pub(super) fn known_capability(supported: bool) -> NegotiatedCapabilityStatus {
     if supported {
         NegotiatedCapabilityStatus::Supported
     } else {
@@ -647,18 +673,12 @@ fn run_vnc_io_owner(
                 }
             }
             if file_actions.capabilities_changed {
-                let ultravnc_enabled = vendor_files
+                let updated = vendor_files
                     .lock()
-                    .map(|files| files.ultravnc_enabled())
-                    .unwrap_or(false);
-                match update_vnc_capabilities(&capabilities, |snapshot| {
-                    let status = known_capability(ultravnc_enabled);
-                    snapshot.vendor_files = status;
-                    snapshot.vendor_file_list = status;
-                    snapshot.vendor_file_download = status;
-                    snapshot.vendor_file_upload = status;
-                    snapshot.vendor_directory_upload = status;
-                }) {
+                    .map_err(|_| "VNC file transfer state lock is poisoned.".to_string())
+                    .and_then(|files| update_vnc_capabilities(&capabilities, |snapshot|
+                        files.update_ultravnc_capabilities(snapshot)));
+                match updated {
                     Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
                         let _ = send_event(&event_writer, event);
                     }
@@ -694,6 +714,29 @@ fn run_vnc_io_owner(
             }
         };
         transport.set_phase_timeout(None);
+
+        if std::mem::take(&mut decode_state.file_transfer_advertised) {
+            let discovery = vendor_files
+                .lock()
+                .map_err(|_| "VNC file transfer state lock is poisoned.".to_string())
+                .and_then(|mut files| {
+                    if !files.advertise_ultravnc() {
+                        return Ok(None);
+                    }
+                    update_vnc_capabilities(&capabilities, |snapshot|
+                        files.update_ultravnc_capabilities(snapshot))
+                });
+            match discovery {
+                Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
+                    let _ = send_event(&event_writer, event);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    publish_vnc_disconnect(&event_writer, diagnostics, &canceled, generation, &active_generation, error);
+                    break;
+                }
+            }
+        }
 
         if let VncServerEvent::ClipboardExtended(message) = &event {
             let outcome = match clipboard

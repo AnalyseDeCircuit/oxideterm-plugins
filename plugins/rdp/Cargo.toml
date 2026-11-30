@@ -2,26 +2,26 @@
 name = "oxideterm-rdp-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.3.0"
+version = "0.3.1"
 
 [features]
 default = []
 
 [dependencies]
-oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "570c541393ad7c7f01e85ba3441c9dab29ac3556" }
+oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8", default-features = false }
 cpal = "0.16"
-ironrdp = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17", features = ["cliprdr", "connector", "displaycontrol", "dvc", "graphics", "input", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
-ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
-ironrdp-core = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
-ironrdp-displaycontrol = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
-ironrdp-egfx = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17", features = ["openh264-libloading"] }
-ironrdp-graphics = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
-ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17", default-features = false, features = ["native-tls"] }
-ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17", features = ["reqwest"] }
+ironrdp = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8", features = ["cliprdr", "connector", "displaycontrol", "dvc", "graphics", "input", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
+ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
+ironrdp-core = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
+ironrdp-displaycontrol = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
+ironrdp-egfx = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8", features = ["openh264-libloading"] }
+ironrdp-graphics = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
+ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8", default-features = false, features = ["native-tls"] }
+ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8", features = ["reqwest"] }
 native-tls = { version = "0.2", features = ["vendored"] }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
 sha2 = "0.10"
 smallvec = "1"
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }
@@ -34,11 +34,9 @@ cap-std = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version="0.61", features=["Win32_Graphics_Printing","Win32_Graphics_Gdi"]}
+windows-sys = {version="0.61", features=["Win32_Foundation","Win32_Graphics_Printing","Win32_Graphics_Gdi","Win32_Storage_FileSystem"]}
 
 [workspace]
-
-[patch.crates-io]
-russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "df41ee42819999db363e67309bbde0955a43e693" }

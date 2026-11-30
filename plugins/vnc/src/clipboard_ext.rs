@@ -249,9 +249,9 @@ pub(super) struct ExtendedClipboardCapabilities {
 }
 
 impl ExtendedClipboardCapabilities {
-    pub(super) fn local() -> Self {
+    pub(super) fn local_for_formats(formats: u32) -> Self {
         Self {
-            formats: CLIPBOARD_KNOWN_FORMATS,
+            formats: formats & CLIPBOARD_KNOWN_FORMATS,
             actions: CLIPBOARD_ACTION_REQUEST
                 | CLIPBOARD_ACTION_PEEK
                 | CLIPBOARD_ACTION_NOTIFY
@@ -293,10 +293,17 @@ pub(super) enum VncClipboardMessage {
     Extended(ExtendedClipboardMessage),
 }
 
-#[derive(Default)]
 pub(super) struct VncClipboardSession {
+    allow_text: bool,
+    allow_images: bool,
     server_capabilities: Option<ExtendedClipboardCapabilities>,
     local_content: Option<ExtendedClipboardContent>,
+}
+
+impl Default for VncClipboardSession {
+    fn default() -> Self {
+        Self::new(true, true)
+    }
 }
 
 pub(super) struct VncClipboardOutcome {
@@ -316,6 +323,28 @@ impl VncClipboardOutcome {
 }
 
 impl VncClipboardSession {
+    pub(super) fn new(allow_text: bool, allow_images: bool) -> Self {
+        Self {
+            allow_text,
+            allow_images,
+            server_capabilities: None,
+            local_content: None,
+        }
+    }
+
+    fn allowed_formats(&self) -> u32 {
+        let mut formats = 0;
+        if self.allow_text {
+            formats |= ExtendedClipboardFormat::Text.flag()
+                | ExtendedClipboardFormat::Rtf.flag()
+                | ExtendedClipboardFormat::Html.flag();
+        }
+        if self.allow_images {
+            formats |= ExtendedClipboardFormat::DibV5.flag();
+        }
+        formats
+    }
+
     pub(super) fn server_capabilities(&self) -> Option<&ExtendedClipboardCapabilities> {
         self.server_capabilities.as_ref()
     }
@@ -342,21 +371,27 @@ impl VncClipboardSession {
         let mut outcome = VncClipboardOutcome::empty();
         match message {
             VncClipboardMessage::Legacy(text) => {
-                outcome
-                    .helper_events
-                    .push(RemoteDesktopHelperEvent::ClipboardText { text });
+                if self.allow_text {
+                    outcome
+                        .helper_events
+                        .push(RemoteDesktopHelperEvent::ClipboardText { text });
+                }
             }
             VncClipboardMessage::Extended(ExtendedClipboardMessage::Caps(capabilities)) => {
                 outcome.capabilities_changed =
                     self.server_capabilities.as_ref() != Some(&capabilities);
                 self.server_capabilities = Some(capabilities);
-                outcome.messages.push(extended_clipboard_caps_message()?);
-                if self
-                    .server_capabilities
-                    .as_ref()
-                    .is_some_and(|capabilities| {
-                        capabilities.supports_action(ExtendedClipboardAction::Peek)
-                    })
+                let allowed_formats = self.allowed_formats();
+                outcome
+                    .messages
+                    .push(extended_clipboard_caps_message_for_formats(allowed_formats)?);
+                if allowed_formats != 0
+                    && self
+                        .server_capabilities
+                        .as_ref()
+                        .is_some_and(|capabilities| {
+                            capabilities.supports_action(ExtendedClipboardAction::Peek)
+                        })
                 {
                     outcome.messages.push(extended_clipboard_action_message(
                         ExtendedClipboardAction::Peek,
@@ -405,7 +440,7 @@ impl VncClipboardSession {
                     );
                 };
                 if capabilities.supports_action(ExtendedClipboardAction::Request) {
-                    let requested = formats & CLIPBOARD_KNOWN_FORMATS;
+                    let requested = formats & self.allowed_formats();
                     if requested != 0 {
                         outcome.messages.push(extended_clipboard_action_message(
                             ExtendedClipboardAction::Request,
@@ -420,26 +455,30 @@ impl VncClipboardSession {
                         "VNC server provided Extended Clipboard before sending caps.".to_string(),
                     );
                 }
-                if let Some(text) = &content.text {
-                    outcome
-                        .helper_events
-                        .push(RemoteDesktopHelperEvent::ClipboardText { text: text.clone() });
-                } else if let Some(html) = &content.html {
-                    // GPUI currently has no native rich-text clipboard entry, so preserve
-                    // the payload as UTF-8 text instead of silently discarding it.
-                    outcome
-                        .helper_events
-                        .push(RemoteDesktopHelperEvent::ClipboardText {
-                            text: String::from_utf8_lossy(html).into_owned(),
-                        });
-                } else if let Some(rtf) = &content.rtf {
-                    outcome
-                        .helper_events
-                        .push(RemoteDesktopHelperEvent::ClipboardText {
-                            text: String::from_utf8_lossy(rtf).into_owned(),
-                        });
+                if self.allow_text {
+                    if let Some(text) = &content.text {
+                        outcome
+                            .helper_events
+                            .push(RemoteDesktopHelperEvent::ClipboardText { text: text.clone() });
+                    } else if let Some(html) = &content.html {
+                        // GPUI currently has no native rich-text clipboard entry, so preserve
+                        // the payload as UTF-8 text instead of silently discarding it.
+                        outcome
+                            .helper_events
+                            .push(RemoteDesktopHelperEvent::ClipboardText {
+                                text: String::from_utf8_lossy(html).into_owned(),
+                            });
+                    } else if let Some(rtf) = &content.rtf {
+                        outcome
+                            .helper_events
+                            .push(RemoteDesktopHelperEvent::ClipboardText {
+                                text: String::from_utf8_lossy(rtf).into_owned(),
+                            });
+                    }
                 }
-                if let Some(png) = content.dib_png()? {
+                if self.allow_images
+                    && let Some(png) = content.dib_png()?
+                {
                     outcome
                         .helper_events
                         .push(RemoteDesktopHelperEvent::ClipboardData {
@@ -522,17 +561,23 @@ pub(super) fn read_server_cut_text(reader: &mut impl Read) -> Result<VncClipboar
 }
 
 pub(super) fn extended_clipboard_caps_message() -> Result<Vec<u8>, String> {
-    let capabilities = ExtendedClipboardCapabilities::local();
+    extended_clipboard_caps_message_for_formats(CLIPBOARD_KNOWN_FORMATS)
+}
+
+pub(super) fn extended_clipboard_caps_message_for_formats(formats: u32) -> Result<Vec<u8>, String> {
+    let capabilities = ExtendedClipboardCapabilities::local_for_formats(formats);
     let mut payload = Vec::with_capacity(20);
     push_be_u32(
         &mut payload,
         CLIPBOARD_ACTION_CAPS | capabilities.formats | capabilities.actions,
     );
     for format in ExtendedClipboardFormat::ALL {
-        push_be_u32(
-            &mut payload,
-            capabilities.maximum_unsolicited_sizes[format.index()],
-        );
+        if capabilities.supports_format(format) {
+            push_be_u32(
+                &mut payload,
+                capabilities.maximum_unsolicited_sizes[format.index()],
+            );
+        }
     }
     extended_client_cut_text_message(&payload)
 }

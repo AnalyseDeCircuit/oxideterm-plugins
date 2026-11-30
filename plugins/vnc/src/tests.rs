@@ -196,6 +196,8 @@ fn set_encodings_prefers_zrle_and_hextile_before_raw() {
     let encodings = message[4..].chunks_exact(4).map(be_i32).collect::<Vec<_>>();
     assert_eq!(encodings, advertised);
     assert!(encodings.contains(&VNC_ENCODING_EXTENDED_DESKTOP_SIZE));
+    assert!(encodings.contains(&(0xfffe_0001u32 as i32)));
+    assert!(encodings.contains(&(0xffff_8002u32 as i32)));
     assert!(encodings.contains(&VNC_ENCODING_QEMU_AUDIO));
     assert!(encodings.contains(&VNC_ENCODING_QEMU_EXTENDED_KEY_EVENT));
     assert!(encodings.contains(&VNC_ENCODING_QEMU_LED_STATE));
@@ -214,6 +216,20 @@ fn set_encodings_prefers_zrle_and_hextile_before_raw() {
         .position(|encoding| *encoding == VNC_ENCODING_RAW)
         .unwrap();
     assert!(zrle < hextile && hextile < raw);
+}
+
+#[test]
+fn ultravnc_discovery_reads_only_the_client_message_bitmap() {
+    let mut update = vec![0, 0, 1, 0, 0, 0, 0, 0, 64, 0, 0, 0xff, 0xfe, 0, 1];
+    let start = update.len();
+    update.resize(start + 64, 0);
+    update[start + 32] = 0x80;
+    let mut state = VncDecodeState::default();
+    read_framebuffer_update(&mut update.as_slice(), &mut state).unwrap();
+    assert!(!state.file_transfer_advertised);
+    update[start] = 0x80;
+    read_framebuffer_update(&mut update.as_slice(), &mut state).unwrap();
+    assert!(state.file_transfer_advertised);
 }
 
 #[test]

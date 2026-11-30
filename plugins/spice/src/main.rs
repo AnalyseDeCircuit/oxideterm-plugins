@@ -10,8 +10,7 @@ use std::sync::{Arc, Mutex};
 use oxide_spice_helper_protocol::{HelperEvent, HelperHello, HelperRequest};
 use oxideterm_remote_desktop::{
     RemoteDesktopErrorCategory, RemoteDesktopHelperEvent, RemoteDesktopHelperRequest,
-    RemoteDesktopProtocol, RemoteDesktopSecret, RemoteDesktopServerCertificate,
-    RemoteDesktopServerIdentityKind, read_request_line, write_event_line,
+    RemoteDesktopProtocol, RemoteDesktopSecret, read_request_line, write_event_line,
 };
 use tokio::sync::mpsc;
 
@@ -149,32 +148,10 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("SPICE Tokio runtime init failed: {e}"))?;
 
     if needs_auth_challenge {
-        let uses_tls = config.session_options.spice.tls_port.is_some()
-            || !config.session_options.spice.ca_cert_pem.trim().is_empty();
         send_event(
             &writer,
-            &RemoteDesktopHelperEvent::ServerCertificate {
-                certificate: RemoteDesktopServerCertificate {
-                    challenge_id: "spice-auth".into(),
-                    protocol: RemoteDesktopProtocol::Spice,
-                    endpoint: config.endpoint.clone(),
-                    identity_kind: if uses_tls {
-                        RemoteDesktopServerIdentityKind::AnonymousTls
-                    } else {
-                        RemoteDesktopServerIdentityKind::InsecureLegacy
-                    },
-                    security_method: if uses_tls {
-                        "spice-tls".into()
-                    } else {
-                        "spice-plain".into()
-                    },
-                    sha256_fingerprint: String::new(),
-                    subject: (!config.session_options.spice.host_subject.trim().is_empty())
-                        .then(|| config.session_options.spice.host_subject.trim().to_string()),
-                    issuer: None,
-                    valid_from: None,
-                    valid_to: None,
-                },
+            &RemoteDesktopHelperEvent::CredentialsRequired {
+                challenge_id: "spice-auth".into(),
             },
         )?;
 

@@ -67,24 +67,33 @@ pub(super) fn vnc_unicode_keysym(character: char) -> u32 {
 }
 
 pub(super) fn vnc_text_key_events(text: &str) -> Vec<VncKeyEvent> {
-    text.chars()
-        .filter(|character| !character.is_control())
-        .flat_map(|character| {
-            let keysym = vnc_unicode_keysym(character);
-            [
-                VncKeyEvent {
-                    keysym,
-                    raw_keycode: None,
-                    down: true,
-                },
-                VncKeyEvent {
-                    keysym,
-                    raw_keycode: None,
-                    down: false,
-                },
-            ]
-        })
-        .collect()
+    let mut events = Vec::with_capacity(text.len() * 2);
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        let keysym = match character {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                0xff0d // X11 XK_Return
+            }
+            '\n' => 0xff0d, // X11 XK_Return
+            '\t' => 0xff09, // X11 XK_Tab
+            ch if !ch.is_control() => vnc_unicode_keysym(ch),
+            _ => continue,
+        };
+        events.push(VncKeyEvent {
+            keysym,
+            raw_keycode: None,
+            down: true,
+        });
+        events.push(VncKeyEvent {
+            keysym,
+            raw_keycode: None,
+            down: false,
+        });
+    }
+    events
 }
 
 pub(super) fn vnc_key_code_prefers_physical_keysym(code: &str) -> bool {

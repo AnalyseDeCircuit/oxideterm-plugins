@@ -157,7 +157,7 @@ impl RdpdrBackend for Devices {
         &mut self,
         _: DeviceControlRequest<ScardIoCtlCode>,
         _: ScardCall,
-    ) -> PduResult<()> {
+    ) -> PduResult<Vec<SvcMessage>> {
         Err(ironrdp::pdu::pdu_other_err!("smartcard not redirected"))
     }
     fn handle_drive_io_request(&mut self, req: ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {

@@ -23,4 +23,6 @@ In the RDP connection form, choose a read-only folder to expose as `\\tsclient\S
 
 For local development, place the `OxideTerm` checkout next to this repository and use the matching host and helper.
 
+On macOS and Linux, a concurrent local save takes precedence over restoring a file after a failed remote deletion. If the original name is taken, the preserved item keeps its name inside a hidden `.oxideterm-delete-<UUID>` folder in the same local directory.
+
 License: GPL-3.0-only.

@@ -52,7 +52,7 @@ pub(super) fn process_server_frame(
             _ => {}
         }
     }
-    stage.process(image, action, payload)
+    stage.process(image, action, payload, None)
 }
 
 /// A resize handshake shares the existing stream and channel processors. It must
@@ -161,13 +161,14 @@ impl RdpReactivation {
 
         let mut buffer = WriteBuf::new();
         self.sequence
-            .step(payload, &mut buffer)
+            .step(payload, None, &mut buffer)
             .map_err(|error| session::custom_err!("display reactivation handshake", error))?;
         let mut outputs = response_frame_output(buffer.filled().to_vec())?;
         if !self.negotiated
             && let ConnectionActivationState::ConnectionFinalization {
                 desktop_size,
                 share_id,
+                static_channel_chunk_size,
                 ..
             } = self.sequence.connection_activation_state()
         {
@@ -187,13 +188,18 @@ impl RdpReactivation {
                 desktop_size.width,
                 desktop_size.height,
             );
-            stage.reactivate(
+            if !stage.reactivate(
                 io_channel_id,
                 self.sequence.user_channel_id(),
                 share_id,
                 self.enable_server_pointer,
                 self.pointer_software_rendering,
-            );
+                static_channel_chunk_size,
+            ) {
+                return Err(session::general_err!(
+                    "display reactivation negotiated invalid static channel chunk size"
+                ));
+            }
             self.negotiated = true;
         }
         while !self.finished() && self.sequence.next_pdu_hint().is_none() {
@@ -280,8 +286,12 @@ mod tests {
             pointer_software_rendering: false,
             refresh_rect_support: false,
             suppress_output_support: false,
+            window_support_level: None,
+            monitor_layout: None,
+            network_characteristics: None,
             activation_factory: ConnectionActivationFactory::new(config, IO, USER),
             compression_type: Some(CompressionType::Rdp61),
+            server_rdp_version: ironrdp::pdu::gcc::RdpVersion::V5_PLUS,
         }
     }
 
@@ -399,7 +409,7 @@ mod tests {
         }
         for (channel, bytes) in [
             (IO, vec![6, 0, 0x17, 0, 0xe9, 3]), // Truncated Share Data, not Deactivate All.
-            (IO, vec![13, 0, 0x16, 0, 0xe9, 3]), // Body promised by the header is missing.
+            (IO, vec![13, 0, 0x16, 0, 0xe9, 3, 1, 0, 0, 0, 5, 0, 0]), // Truncated sourceDescriptor body.
             (IO, vec![6, 0, 0x26, 0, 0xe9, 3]), // Invalid protocol version.
             (DVC, vec![6, 0, 0x16, 0, 0xe9, 3]), // Same bytes on a different channel.
         ] {

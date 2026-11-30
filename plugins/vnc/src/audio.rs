@@ -295,15 +295,28 @@ mod tests {
 
     #[test]
     fn framebuffer_parser_requires_server_confirmation_for_audio_support() {
-        let mut payload = vec![0, 0, 1];
-        payload.extend_from_slice(&[0; 8]);
-        payload.extend_from_slice(&VNC_ENCODING_QEMU_AUDIO.to_be_bytes());
+        for (width, height) in [(0_u16, 0_u16), (1280_u16, 720_u16)] {
+            let mut payload = vec![0, 0, 2];
+            payload.extend_from_slice(&0_u16.to_be_bytes());
+            payload.extend_from_slice(&0_u16.to_be_bytes());
+            payload.extend_from_slice(&width.to_be_bytes());
+            payload.extend_from_slice(&height.to_be_bytes());
+            payload.extend_from_slice(&VNC_ENCODING_QEMU_AUDIO.to_be_bytes());
+            payload.extend_from_slice(&0_u16.to_be_bytes());
+            payload.extend_from_slice(&0_u16.to_be_bytes());
+            payload.extend_from_slice(&width.to_be_bytes());
+            payload.extend_from_slice(&height.to_be_bytes());
+            payload.extend_from_slice(&VNC_ENCODING_QEMU_EXTENDED_KEY_EVENT.to_be_bytes());
 
-        assert_eq!(
-            read_framebuffer_update(&mut Cursor::new(payload), &mut VncDecodeState::default(),)
-                .unwrap(),
-            VncServerEvent::Batch(vec![VncServerEvent::QemuAudioCapability])
-        );
+            assert_eq!(
+                read_framebuffer_update(&mut Cursor::new(payload), &mut VncDecodeState::default())
+                    .unwrap(),
+                VncServerEvent::Batch(vec![
+                    VncServerEvent::QemuAudioCapability,
+                    VncServerEvent::QemuExtendedKeyEvents,
+                ])
+            );
+        }
     }
 
     #[test]

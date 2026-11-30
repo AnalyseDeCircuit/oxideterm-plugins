@@ -10,6 +10,7 @@ const VNC_ZRLE_OUTPUT_GROWTH_BYTES: usize = 64 * 1024;
 pub(super) struct VncDecodeState {
     pub(super) depth: VncDepth,
     pub(super) wavelet_levels: u8,
+    pub(super) file_transfer_advertised: bool,
     zrle_decompressor: Decompress,
     zlib_decompressor: Decompress,
     tight: VncTightState,
@@ -212,6 +213,7 @@ impl VncDecodeState {
             // connection, so keep the inflater in reader state.
             depth: VncDepth::Full,
             wavelet_levels: 0,
+            file_transfer_advertised: false,
             zrle_decompressor: Decompress::new(true),
             zlib_decompressor: Decompress::new(true),
             tight: VncTightState::default(),
@@ -548,12 +550,21 @@ pub(super) fn read_framebuffer_update(
             VNC_ENCODING_X_CURSOR => {
                 events.push(read_x_cursor(reader, rect)?);
             }
+            VNC_ENCODING_SUPPORTED_MESSAGES => {
+                if rect.width != 64 || rect.height != 0 {
+                    return Err("Invalid VNC SupportedMessages rectangle.".into());
+                }
+                let masks = read_exact_array::<64, _>(reader)
+                    .map_err(|error| format!("VNC SupportedMessages read failed: {error}"))?;
+                // The first bitmap advertises client-to-server message types, LSB first.
+                decode_state.file_transfer_advertised |= masks[0] & (1 << ULTRAVNC_FILE_TRANSFER_MESSAGE_TYPE) != 0;
+            }
             VNC_ENCODING_QEMU_AUDIO => {
-                require_empty_vnc_extension_rect(rect, "QEMU Audio")?;
+                // QEMU sends the current desktop width/height in its audio ack rect.
                 events.push(VncServerEvent::QemuAudioCapability);
             }
             VNC_ENCODING_QEMU_EXTENDED_KEY_EVENT => {
-                require_empty_vnc_extension_rect(rect, "QEMU extended key event")?;
+                // QEMU sends the current desktop width/height in its extended-key ack rect.
                 events.push(VncServerEvent::QemuExtendedKeyEvents);
             }
             VNC_ENCODING_QEMU_LED_STATE => {

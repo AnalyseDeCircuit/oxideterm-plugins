@@ -2,10 +2,10 @@
 name = "oxideterm-vnc-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.2.0"
+version = "0.2.1"
 
 [dependencies]
-oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8", default-features = false }
 tokio = { version = "1.52", features = ["rt", "net", "time", "macros"] }
 des = { version = "0.9", features = ["zeroize"] }
 aes = { version = "0.9", features = ["zeroize"] }
@@ -20,12 +20,12 @@ getrandom = "0.3"
 flate2 = "1.1.9"
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
-ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
+ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
 native-tls = { version = "0.2", features = ["vendored"] }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
-oxideterm-atomic-file = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+oxideterm-atomic-file = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
 rsasl = { version = "2.3.1", default-features = false, features = ["config_builder", "plain", "provider", "scram-sha-1", "scram-sha-2", "std"] }
 sha2 = "0.10"
 tempfile = "3"

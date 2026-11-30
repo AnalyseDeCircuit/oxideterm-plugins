@@ -241,7 +241,7 @@ impl GraphicsPipelineHandler for OxideTermGraphicsPipelineHandler {
         self.update_renderer(|renderer| {
             renderer
                 .progressive_decoder
-                .delete_context(pdu.codec_context_id);
+                .delete_context(pdu.surface_id, pdu.codec_context_id);
             Ok(())
         });
     }
@@ -463,6 +463,7 @@ impl EgfxRenderer {
     fn apply_progressive_update(&mut self, pdu: &WireToSurface2Pdu) -> Result<(), String> {
         let (surface_width, surface_height) = self.surface_dimensions(pdu.surface_id)?;
         let decode = self.progressive_decoder.decode_bitmap(
+            pdu.surface_id,
             pdu.codec_context_id,
             surface_width,
             surface_height,
@@ -477,6 +478,7 @@ impl EgfxRenderer {
                 let bitmap_data = progressive_bitmap_with_default_context(&pdu.bitmap_data)?;
                 self.progressive_decoder
                     .decode_bitmap(
+                        pdu.surface_id,
                         pdu.codec_context_id,
                         surface_width,
                         surface_height,

@@ -76,9 +76,8 @@ impl RdpsndClientHandler for PcmRdpsndBackend {
         &self.formats
     }
 
-    fn wave(&mut self, _format_no: usize, _timestamp: u32, data: Cow<'_, [u8]>) {
-        // Only one exact PCM format is advertised. The wire format number
-        // indexes the server's format table and must not index this local list.
+    fn wave(&mut self, _format: &AudioFormat, _timestamp: u32, data: Cow<'_, [u8]>) {
+        // Only one exact PCM format is advertised.
         self.ensure_worker();
         self.playback.push(data.as_ref());
     }

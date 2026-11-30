@@ -3,10 +3,10 @@
 
 use super::*;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -34,6 +34,7 @@ enum RemoteClipboardDownloadPhase {
 #[derive(Debug)]
 struct RemoteClipboardDownload {
     transfer_id: String,
+    copy_generation: u64,
     directory: PathBuf,
     descriptors: Vec<FileDescriptor>,
     file_indices: Vec<usize>,
@@ -45,6 +46,77 @@ struct RemoteClipboardDownload {
     next_stream_id: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct LocalFileIdentity {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(windows)]
+    volume_serial: u32,
+    #[cfg(windows)]
+    file_index_high: u32,
+    #[cfg(windows)]
+    file_index_low: u32,
+}
+
+fn file_identity_from_handle(file: &File) -> Option<LocalFileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = file.metadata().ok()?;
+        Some(LocalFileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        if ok == 0 {
+            return None;
+        }
+        Some(LocalFileIdentity {
+            volume_serial: info.dwVolumeSerialNumber,
+            file_index_high: info.nFileIndexHigh,
+            file_index_low: info.nFileIndexLow,
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = file;
+        None
+    }
+}
+
+fn file_identity_from_path(path: &Path, metadata: &std::fs::Metadata) -> Option<LocalFileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let _ = path;
+        Some(LocalFileIdentity {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        })
+    }
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        let file = File::open(path).ok()?;
+        file_identity_from_handle(&file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, metadata);
+        None
+    }
+}
+
 #[derive(Clone)]
 struct LocalClipboardFile {
     path: PathBuf,
@@ -52,6 +124,7 @@ struct LocalClipboardFile {
     relative_path: Option<String>,
     size: u64,
     directory: bool,
+    identity: Option<LocalFileIdentity>,
 }
 
 impl fmt::Debug for LocalClipboardFile {
@@ -62,6 +135,48 @@ impl fmt::Debug for LocalClipboardFile {
             .field("size", &self.size)
             .field("directory", &self.directory)
             .finish()
+    }
+}
+
+const PINNED_CLIPBOARD_OPEN_HANDLE_LIMIT: usize = 128;
+
+struct PinnedLocalClipboardFiles {
+    files: Arc<Vec<LocalClipboardFile>>,
+    opened: HashMap<usize, (File, u64)>,
+    lru_clock: u64,
+}
+
+impl PinnedLocalClipboardFiles {
+    fn new(files: Arc<Vec<LocalClipboardFile>>) -> Self {
+        Self {
+            files,
+            opened: HashMap::new(),
+            lru_clock: 0,
+        }
+    }
+
+    fn open_or_get(&mut self, index: usize) -> Option<(&LocalClipboardFile, &mut File)> {
+        let file = self.files.get(index)?;
+        let expected_id = file.identity?;
+        self.lru_clock = self.lru_clock.wrapping_add(1);
+        let tick = self.lru_clock;
+        if !self.opened.contains_key(&index) {
+            let handle = File::open(&file.path).ok()?;
+            // Refuse to serve a file that was atomically replaced at the same path
+            // after the clipboard snapshot was created (even if an earlier handle was evicted).
+            if file_identity_from_handle(&handle) != Some(expected_id) {
+                return None;
+            }
+            if self.opened.len() >= PINNED_CLIPBOARD_OPEN_HANDLE_LIMIT
+                && let Some((&lru_key, _)) = self.opened.iter().min_by_key(|(_, (_, t))| *t)
+            {
+                self.opened.remove(&lru_key);
+            }
+            self.opened.insert(index, (handle, tick));
+        }
+        let (handle, last_used) = self.opened.get_mut(&index)?;
+        *last_used = tick;
+        Some((file, handle))
     }
 }
 
@@ -79,10 +194,11 @@ pub(super) struct ClientClipboardBackend {
     local_data: Option<RemoteDesktopClipboardData>,
     remote_text_format: Option<ClipboardFormatId>,
     remote_data_format: Option<RdpClipboardDataFormat>,
-    local_files: Option<Arc<Vec<LocalClipboardFile>>>,
+    local_files: Option<PinnedLocalClipboardFiles>,
     local_file_transfer_id: Option<String>,
-    locked_local_files: BTreeMap<u32, Arc<Vec<LocalClipboardFile>>>,
+    locked_local_files: BTreeMap<u32, PinnedLocalClipboardFiles>,
     temporary_directory: String,
+    remote_copy_generation: u64,
     remote_download: Option<RemoteClipboardDownload>,
 }
 
@@ -134,6 +250,7 @@ impl ClientClipboardBackend {
             local_file_transfer_id: None,
             locked_local_files: BTreeMap::new(),
             temporary_directory: temporary_directory.to_string_lossy().into_owned(),
+            remote_copy_generation: 0,
             remote_download: None,
         }
     }
@@ -226,7 +343,7 @@ impl ClientClipboardBackend {
         self.formats_dirty = true;
         self.local_text = None;
         self.local_data = None;
-        self.local_files = Some(Arc::new(files));
+        self.local_files = Some(PinnedLocalClipboardFiles::new(Arc::new(files)));
         self.local_file_transfer_id = Some(transfer_id);
         Ok(descriptors)
     }
@@ -317,6 +434,7 @@ impl CliprdrBackend for ClientClipboardBackend {
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
         self.cancel_pending_paste();
+        self.remote_copy_generation = self.remote_copy_generation.wrapping_add(1);
         self.remote_text_format = None;
         self.remote_data_format = None;
 
@@ -413,8 +531,9 @@ impl CliprdrBackend for ClientClipboardBackend {
     }
 
     fn on_lock(&mut self, data_id: LockDataId) {
-        if let Some(files) = self.local_files.clone() {
-            self.locked_local_files.insert(data_id.0, files);
+        if let Some(local) = self.local_files.as_ref() {
+            self.locked_local_files
+                .insert(data_id.0, PinnedLocalClipboardFiles::new(Arc::clone(&local.files)));
         }
     }
 
@@ -429,20 +548,17 @@ impl CliprdrBackend for ClientClipboardBackend {
 
 impl ClientClipboardBackend {
     fn local_file_contents_response(
-        &self,
+        &mut self,
         request: &FileContentsRequest,
     ) -> FileContentsResponse<'static> {
-        let files = match request.data_id {
-            Some(data_id) => self.locked_local_files.get(&data_id),
-            None => self.local_files.as_ref(),
+        let pinned = match request.data_id {
+            Some(data_id) => self.locked_local_files.get_mut(&data_id),
+            None => self.local_files.as_mut(),
         };
-        let Some(files) = files else {
+        let Some(pinned) = pinned else {
             return FileContentsResponse::new_error(request.stream_id);
         };
         let Ok(index) = usize::try_from(request.index) else {
-            return FileContentsResponse::new_error(request.stream_id);
-        };
-        let Some(file) = files.get(index) else {
             return FileContentsResponse::new_error(request.stream_id);
         };
         if request.flags.validate().is_err() {
@@ -452,27 +568,46 @@ impl ClientClipboardBackend {
             if request.position != 0 || request.requested_size != 8 {
                 return FileContentsResponse::new_error(request.stream_id);
             }
-            return FileContentsResponse::new_size_response(request.stream_id, file.size)
-                .into_owned();
+            let Some((is_directory, fallback_size)) = pinned
+                .files
+                .get(index)
+                .map(|file| (file.directory, file.size))
+            else {
+                return FileContentsResponse::new_error(request.stream_id);
+            };
+            let size = if is_directory {
+                fallback_size
+            } else {
+                // Pin the file handle on SIZE so subsequent RANGE reads stay on the exact same inode.
+                let Some((entry, handle)) = pinned.open_or_get(index) else {
+                    return FileContentsResponse::new_error(request.stream_id);
+                };
+                handle.metadata().map(|m| m.len()).unwrap_or(entry.size)
+            };
+            return FileContentsResponse::new_size_response(request.stream_id, size).into_owned();
         }
-        if file.directory
-            || request.flags != FileContentsFlags::RANGE
+        if request.flags != FileContentsFlags::RANGE
             || request.requested_size > RDP_CLIPBOARD_MAX_REQUEST_BYTES
-            || request.position > file.size
         {
             return FileContentsResponse::new_error(request.stream_id);
         }
+        let Some((file, source)) = pinned.open_or_get(index) else {
+            return FileContentsResponse::new_error(request.stream_id);
+        };
+        let file_size = source.metadata().map(|m| m.len()).unwrap_or(file.size);
+        if request.position > file_size {
+            return FileContentsResponse::new_error(request.stream_id);
+        }
 
-        let remaining = file.size.saturating_sub(request.position);
+        let remaining = file_size.saturating_sub(request.position);
         let requested = u64::from(request.requested_size).min(remaining);
         let Ok(requested) = usize::try_from(requested) else {
             return FileContentsResponse::new_error(request.stream_id);
         };
         let mut bytes = vec![0_u8; requested];
-        let read_result = File::open(&file.path).and_then(|mut source| {
-            source.seek(SeekFrom::Start(request.position))?;
-            source.read_exact(&mut bytes)
-        });
+        let read_result = source
+            .seek(SeekFrom::Start(request.position))
+            .and_then(|_| source.read_exact(&mut bytes));
         if read_result.is_err() {
             return FileContentsResponse::new_error(request.stream_id);
         }
@@ -484,6 +619,7 @@ impl ClientClipboardBackend {
             cleanup_remote_clipboard_download(&previous_download);
         }
         let transfer_id = uuid::Uuid::new_v4().to_string();
+        let copy_generation = self.remote_copy_generation;
         let result = prepare_remote_clipboard_download(
             PathBuf::from(&self.temporary_directory),
             transfer_id.clone(),
@@ -491,14 +627,17 @@ impl ClientClipboardBackend {
             clip_data_id,
         );
         match result {
-            Ok(RemoteClipboardDownloadStart::Request(download, request)) => {
+            Ok(RemoteClipboardDownloadStart::Request(mut download, request)) => {
+                download.copy_generation = copy_generation;
                 self.remote_download = Some(download);
                 self.send_clipboard_message(ClipboardMessage::SendFileContentsRequest(request));
             }
             Ok(RemoteClipboardDownloadStart::Complete(paths)) => {
-                let _ = self.output_tx.send_control(ClientRdpOutput::Event(
-                    RemoteDesktopHelperEvent::ClipboardFilesReady { transfer_id, paths },
-                ));
+                if copy_generation == self.remote_copy_generation {
+                    let _ = self.output_tx.send_control(ClientRdpOutput::Event(
+                        RemoteDesktopHelperEvent::ClipboardFilesReady { transfer_id, paths },
+                    ));
+                }
             }
             Err(message) => self.report_file_transfer_failure(transfer_id, message),
         }
@@ -532,9 +671,14 @@ impl ClientClipboardBackend {
                 self.send_clipboard_message(ClipboardMessage::SendFileContentsRequest(request));
             }
             Ok(RemoteClipboardDownloadAdvance::Complete(paths)) => {
-                let _ = self.output_tx.send_control(ClientRdpOutput::Event(
-                    RemoteDesktopHelperEvent::ClipboardFilesReady { transfer_id, paths },
-                ));
+                if download.copy_generation == self.remote_copy_generation {
+                    let _ = self.output_tx.send_control(ClientRdpOutput::Event(
+                        RemoteDesktopHelperEvent::ClipboardFilesReady { transfer_id, paths },
+                    ));
+                } else {
+                    // A newer remote copy already replaced clipboard ownership; drop stale files.
+                    cleanup_remote_clipboard_download(&download);
+                }
             }
             Err(message) => {
                 cleanup_remote_clipboard_download(&download);
@@ -602,12 +746,18 @@ fn collect_local_clipboard_files(paths: Vec<PathBuf>) -> Result<Vec<LocalClipboa
             .checked_add(size)
             .filter(|total| *total <= RDP_CLIPBOARD_MAX_TRANSFER_SIZE)
             .ok_or_else(|| "RDP clipboard transfer is too large.".to_string())?;
+        let identity = if directory {
+            None
+        } else {
+            file_identity_from_path(&path, &metadata)
+        };
         files.push(LocalClipboardFile {
             path: path.clone(),
             name: name.clone(),
             relative_path: relative_path.clone(),
             size,
             directory,
+            identity,
         });
 
         if directory {
@@ -797,6 +947,7 @@ fn prepare_remote_clipboard_download(
     Ok(RemoteClipboardDownloadStart::Request(
         RemoteClipboardDownload {
             transfer_id,
+            copy_generation: 0,
             directory,
             descriptors,
             file_indices,
@@ -1046,6 +1197,26 @@ fn remote_clipboard_file_name_is_safe(name: &str) -> bool {
 #[cfg(test)]
 mod file_transfer_tests {
     use super::*;
+
+    #[test]
+    fn unidentified_clipboard_file_refuses_size_and_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        std::fs::write(&path, b"example").unwrap();
+        let mut files = collect_local_clipboard_files(vec![path]).unwrap();
+        // A snapshot without an identity must not start serving a now-readable path.
+        files[0].identity = None;
+        let (input, _) = tokio_mpsc::unbounded_channel();
+        let (output, _) = client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
+        let mut backend = ClientClipboardBackend::new(input, output, Default::default());
+        backend.local_files = Some(PinnedLocalClipboardFiles::new(Arc::new(files)));
+        for request in [
+            remote_clipboard_size_request(0, 1, None),
+            remote_clipboard_range_request(0, 2, 0, 7, None),
+        ] {
+            assert!(backend.local_file_contents_response(&request).is_error());
+        }
+    }
 
     #[test]
     fn remote_file_download_requests_size_then_bounded_data() {

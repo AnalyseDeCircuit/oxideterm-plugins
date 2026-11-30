@@ -4,13 +4,57 @@
 use super::*;
 use ironrdp_core::DecodeErrorKind;
 use std::error::Error;
+use std::fmt::{self, Write as _};
+
+/// Extracts the static `[context]` prefix from an `ironrdp_error::Error` Display
+/// representation without buffering or copying the trailing `kind` payload.
+pub(super) fn error_context(error: &impl fmt::Display) -> String {
+    struct PrefixWriter {
+        started: bool,
+        done: bool,
+        context: String,
+    }
+    impl fmt::Write for PrefixWriter {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            if self.done {
+                return Ok(());
+            }
+            let mut chars = s.chars();
+            if !self.started {
+                if chars.next() != Some('[') {
+                    self.done = true;
+                    return Ok(());
+                }
+                self.started = true;
+            }
+            for ch in chars {
+                if ch == ']' {
+                    self.done = true;
+                    break;
+                }
+                if self.context.len() < 128 {
+                    self.context.push(ch);
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut writer = PrefixWriter {
+        started: false,
+        done: false,
+        context: String::new(),
+    };
+    let _ = write!(&mut writer, "{error}");
+    writer.context
+}
 
 pub(super) fn session_failure(
     error: &session::SessionError,
 ) -> (String, RemoteDesktopErrorCategory) {
-    let mut category = if error.context().starts_with("DisplayControl") {
+    let context = error_context(error);
+    let mut category = if context.starts_with("DisplayControl") {
         RemoteDesktopErrorCategory::Configuration
-    } else if error.context().starts_with("display reactivation")
+    } else if context.starts_with("display reactivation")
         || matches!(
             error.kind(),
             session::SessionErrorKind::Decode(_)
@@ -22,7 +66,7 @@ pub(super) fn session_failure(
     {
         RemoteDesktopErrorCategory::Protocol
     } else {
-        remote_desktop_error_category_from_message(error.context())
+        remote_desktop_error_category_from_message(&context)
     };
     let kind = match error.kind() {
         session::SessionErrorKind::Decode(_) => "decode error",
@@ -32,7 +76,7 @@ pub(super) fn session_failure(
         session::SessionErrorKind::InvalidBitmapSourceLength => "invalid bitmap source length",
         _ => "session error",
     };
-    let mut message = format!("RDP session ended: {}: {kind}", error.context());
+    let mut message = format!("RDP session ended: {context}: {kind}");
     // Only static operation/field labels and lengths cross this boundary. Display/report
     // on arbitrary sources can include peer data, credentials, or local source paths.
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
@@ -42,10 +86,12 @@ pub(super) fn session_failure(
         };
         if let Some(decode) = current.downcast_ref::<ironrdp_core::DecodeError>() {
             let detail = match decode.kind() {
-                DecodeErrorKind::NotEnoughBytes { received, expected } => {
+                DecodeErrorKind::NotEnoughBytes {
+                    received, expected, ..
+                } => {
                     format!("truncated payload (received {received}, expected {expected})")
                 }
-                DecodeErrorKind::InvalidField { field, reason } => {
+                DecodeErrorKind::InvalidField { field, reason, .. } => {
                     format!("invalid {field}: {reason}")
                 }
                 DecodeErrorKind::UnsupportedValue { name, .. } => format!("unsupported {name}"),
@@ -54,21 +100,22 @@ pub(super) fn session_failure(
                 DecodeErrorKind::Other { description } => (*description).into(),
                 _ => "invalid encoded data".into(),
             };
-            message.push_str(&format!("; {}: {detail}", decode.context()));
+            message.push_str(&format!("; {}: {detail}", error_context(decode)));
             break;
         }
         if let Some(pdu) = current.downcast_ref::<ironrdp::pdu::PduError>() {
-            if pdu.context().starts_with("DisplayControl") {
+            let pdu_context = error_context(pdu);
+            if pdu_context.starts_with("DisplayControl") {
                 category = RemoteDesktopErrorCategory::Configuration;
             }
-            message.push_str(&format!("; {}", pdu.context()));
+            message.push_str(&format!("; {pdu_context}"));
             if let ironrdp::pdu::PduErrorKind::Other { description } = pdu.kind() {
                 message.push_str(&format!(": {description}"));
             }
         }
         source = current.source();
     }
-    if error.context() == "DisplayControl limits"
+    if context == "DisplayControl limits"
         && let session::SessionErrorKind::Reason(reason) = error.kind()
         && matches!(
             reason.as_str(),
@@ -93,6 +140,7 @@ mod tests {
             DecodeErrorKind::NotEnoughBytes {
                 received: 12,
                 expected: 24,
+                offset: None,
             },
         );
         let mut error = session::SessionError::decode(decode);
@@ -106,6 +154,7 @@ mod tests {
             DecodeErrorKind::UnsupportedValue {
                 name: "value",
                 value: "synthetic-private-payload".into(),
+                offset: None,
             },
         );
         let error = session::SessionError::decode(decode);
@@ -148,6 +197,7 @@ mod tests {
                 DecodeErrorKind::NotEnoughBytes {
                     received: 2,
                     expected: 4,
+                    offset: None,
                 },
             )),
         );

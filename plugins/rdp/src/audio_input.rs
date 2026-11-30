@@ -113,10 +113,9 @@ impl AudioInputClient {
         if format_count == 0 || format_count > AUDIO_INPUT_MAX_FORMATS {
             return Vec::new();
         }
-        let Some(packet_size) = read_u32(payload, 5).map(|size| size as usize) else {
-            return Vec::new();
-        };
-        if packet_size > payload.len() || packet_size < 9 {
+        // Per MS-RDPEAI 2.2.2.2, cbSizeFormatsPacket (bytes 5..9) is reserved
+        // and MUST be ignored (Windows examples send 0x80000000).
+        if payload.len() < 9 {
             return Vec::new();
         }
 
@@ -414,7 +413,10 @@ impl MicrophoneCaptureWorker {
             }
             Err(error) => {
                 let _ = shutdown_tx.try_send(());
-                let _ = handle.join();
+                // Do not join here: if the OS audio device open is wedged, joining
+                // would block the RDP session loop past AUDIO_INPUT_START_TIMEOUT.
+                // Dropping startup_rx causes the worker to tear down as soon as open returns.
+                drop(handle);
                 Err(format!("microphone startup timed out: {error}"))
             }
         }
@@ -459,7 +461,9 @@ fn run_microphone_input(
         stream
             .play()
             .map_err(|error| format!("start input stream: {error}"))?;
-        let _ = startup_tx.send(Ok(()));
+        if startup_tx.send(Ok(())).is_err() || shutdown_rx.try_recv().is_ok() {
+            return Ok::<_, String>(());
+        }
         let _ = shutdown_rx.recv();
         Ok::<_, String>(())
     })();
