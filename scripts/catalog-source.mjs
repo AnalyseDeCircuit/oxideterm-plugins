@@ -163,14 +163,8 @@ export function importCatalogEntry(entry, directory = sourceDirectory) {
       if (entry.language) merged.language = entry.language;
       else delete merged.language;
     }
-    // Only probe entry's top-level legacy snapshot when entry already includes
-    // current.version; a stale parallel release cut before the plugin's initial
-    // catalog commit carries only its own newer version, while `merged` retains
-    // `current`'s immutable legacy snapshot (validated again by validateHistory below).
-    if ((entry.releases ?? []).some(release => release.version === current.version)) {
-      const probe = { version: 1, plugins: [{...entry, releases: current.releases}] };
-      validateHistory({version:1,plugins:[current]}, probe);
-    }
+    const probe = { version: 1, plugins: [{...entry, releases: current.releases}] };
+    validateHistory({version:1,plugins:[current]}, probe);
     for (const incoming of entry.releases ?? []) {
       const stored = merged.releases.find(release => release.version === incoming.version);
       if (!stored) merged.releases.push(incoming);

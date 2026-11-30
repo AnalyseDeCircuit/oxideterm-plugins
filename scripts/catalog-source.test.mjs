@@ -156,14 +156,6 @@ test('stale parallel release records merge without losing other releases and ref
   const loaded=loadCatalogSources(root).plugins[0];
   assert.deepEqual(loaded.releases[1].compatibilityCorrections,corrected.releases[1].compatibilityCorrections);
   assert.deepEqual(loaded.releases[1].packages,catalog.plugins[0].releases[1].packages);
-  // Stale parallel second release of a brand-new plugin built before its first catalog commit:
-  const brandNewV1 = plugin('com.example.fresh');
-  importCatalogEntry(brandNewV1, root);
-  const brandNewV2Stale = { ...plugin('com.example.fresh'), version: '0.2.0', packages: release('0.2.0').packages, releases: [release('0.2.0')] };
-  importCatalogEntry(brandNewV2Stale, root);
-  const freshLoaded = loadCatalogSources(root).plugins.find(p => p.id === 'com.example.fresh');
-  assert.equal(freshLoaded.version, '0.1.0');
-  assert.deepEqual(freshLoaded.releases.map(r => r.version), ['0.1.0', '0.2.0']);
 });
 
 test('publisher catches up multiple versions, validates uploaded bytes, and entry generation does not register early', {skip:process.platform==='win32'}, t => {
@@ -177,7 +169,7 @@ test('publisher catches up multiple versions, validates uploaded bytes, and entr
   const repository='example/plugins';
   let producer={version:1,plugins:[]};
   const releases=[];
-  function publish(version, day) {
+  function publish(version, day, {staleProducer=false}={}) {
     const tag=`demo-v${version}`;
     const directory=path.join(root,'fixtures',tag);
     fs.mkdirSync(directory,{recursive:true});
@@ -189,15 +181,17 @@ test('publisher catches up multiple versions, validates uploaded bytes, and entr
     }
     const file=path.join(directory,`demo-${version}-any.zip`);
     fs.writeFileSync(file,zipSync({'plugin.json':strToU8(JSON.stringify(manifest)),'payload.txt':strToU8('payload-unchanged')},{level:0}));
-    producer=recordRelease(producer,manifest,`https://github.com/${repository}/releases/download/${tag}`,[`any=${file}`]);
-    const entry=producer.plugins[0];
+    const baseline = staleProducer ? {version:1,plugins:[]} : producer;
+    const generated = recordRelease(baseline,manifest,`https://github.com/${repository}/releases/download/${tag}`,[`any=${file}`]);
+    if(!staleProducer) producer = generated;
+    const entry=generated.plugins[0];
     fs.writeFileSync(path.join(directory,'catalog-entry.json'),JSON.stringify(entry));
     releases.unshift({tag_name:tag,draft:false,prerelease:false,published_at:`2026-10-${day}T00:00:00Z`,assets:fs.readdirSync(directory).map(name=>({name,size:fs.statSync(path.join(directory,name)).size,browser_download_url:`https://github.com/${repository}/releases/download/${tag}/${name}`}))});
     fs.writeFileSync(path.join(root,'fixtures/releases.json'),JSON.stringify(releases));
     return {manifest,file};
   }
   publish('1.0.0','01');
-  publish('2.0.0','02');
+  publish('2.0.0','02',{staleProducer:true});
   const producerFile=path.join(root,'fixtures/demo-v2.0.0/catalog-entry.json');
   const untrusted=JSON.parse(fs.readFileSync(producerFile));
   untrusted.language.extensions=['wrong'];
