@@ -12,7 +12,10 @@ use oxideterm_remote_desktop::{
 
 const RDP_GRAPHICS_ACCUMULATOR_QUIET_WINDOW: Duration = Duration::from_millis(2);
 const RDP_GRAPHICS_ACCUMULATOR_MAX_WINDOW: Duration = Duration::from_millis(8);
-const RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_DIVISOR: u64 = 3;
+// Promote to a full base frame only when dirty area reaches 75% of the desktop so
+// partial-screen scrolling stays on the smaller dirty-rect path.
+const RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_NUMERATOR: u64 = 3;
+const RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_DENOMINATOR: u64 = 4;
 pub(crate) const RDP_GRAPHICS_MAX_DIRTY_RECTS: usize = 16;
 const RDP_GRAPHICS_ACCUMULATOR_MERGE_INFLATION_LIMIT: u64 = 2;
 
@@ -108,8 +111,8 @@ impl RdpGraphicsFrameAccumulator {
             .iter()
             .copied()
             .any(|rect| rect_covers_image(rect, image))
-            || dirty_pixels.saturating_mul(RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_DIVISOR)
-                >= image_pixels(image)
+            || dirty_pixels.saturating_mul(RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_DENOMINATOR)
+                >= image_pixels(image).saturating_mul(RDP_GRAPHICS_ACCUMULATOR_BASE_AREA_NUMERATOR)
     }
 
     fn ready_to_flush(&self) -> bool {
@@ -353,7 +356,16 @@ pub(crate) fn opaque_frame_bytes(bytes: &[u8], format: RemoteDesktopFrameFormat)
 }
 
 fn set_frame_alpha_opaque(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
-    for pixel in bytes.chunks_exact_mut(format.bytes_per_pixel()) {
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    debug_assert_eq!(format.bytes_per_pixel(), 4);
+    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let word = u128::from_le_bytes(*chunk);
+        if (word & OPAQUE_ALPHA_U128_LE) != OPAQUE_ALPHA_U128_LE {
+            *chunk = (word | OPAQUE_ALPHA_U128_LE).to_le_bytes();
+        }
+    }
+    for pixel in remainder.chunks_exact_mut(4) {
         pixel[3] = 0xff;
     }
 }

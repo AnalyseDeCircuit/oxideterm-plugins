@@ -8,7 +8,7 @@ use std::{
 use oxideterm_remote_desktop::REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS;
 use oxideterm_remote_desktop::{RemoteDesktopHelperEvent, write_event_line};
 
-const RDP_STDOUT_BUFFER_CAPACITY: usize = 64 * 1024;
+const RDP_STDOUT_BUFFER_CAPACITY: usize = 256 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct SharedEventWriter {

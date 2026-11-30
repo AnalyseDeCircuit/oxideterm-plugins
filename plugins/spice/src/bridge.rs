@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 
 use oxide_spice_helper_protocol::{
-    HelperButtonState, HelperChannelCapabilities, HelperChannelSubscriptions,
+    HelperAgentStateKind, HelperButtonState, HelperChannelCapabilities, HelperChannelSubscriptions,
     HelperClipboardFormat, HelperClipboardSelection, HelperConnectOptions, HelperDisplayConfig,
     HelperEndpoint, HelperErrorCategory, HelperEvent, HelperFileTransferState,
     HelperImageCompression, HelperKeyState, HelperMonitor, HelperMouseButton,
@@ -301,8 +301,9 @@ pub(crate) fn capabilities_from_spice(
     };
     NegotiatedCapabilities {
         encrypted: status(encrypted),
-        resize: status(caps.agent),
-        multi_monitor: status(caps.agent),
+        // The helper has an agent handle even when no guest agent is connected.
+        resize: NegotiatedCapabilityStatus::Unknown,
+        multi_monitor: NegotiatedCapabilityStatus::Unknown,
         extended_clipboard: status(caps.agent),
         spice_webdav: status(!caps.webdav_channel_ids.is_empty()),
         spice_usb_cdrom: status(!caps.usbredir_channel_ids.is_empty()),
@@ -350,12 +351,13 @@ struct SpiceUploadBatch {
 pub(crate) struct SpiceSessionBridge {
     config: SpiceConnectConfig,
     encrypted: bool,
+    negotiated: Option<NegotiatedCapabilities>,
     announced_connected: bool,
     mouse_buttons_mask: u16,
     last_pointer: (u32, u32),
     display_topology_origins: HashMap<u8, (u32, u32)>,
     displays: BTreeMap<u8, SpiceDisplaySurface>,
-    cached_frame: Option<(u32, u32, u64, Vec<u8>)>,
+    last_published_frame: Option<(u32, u32, u64)>,
     usbredir_channel_ids: Vec<u8>,
     webdav_channel_ids: Vec<u8>,
     mounted_iso_channel: Option<u8>,
@@ -390,12 +392,13 @@ impl SpiceSessionBridge {
         Self {
             config,
             encrypted,
+            negotiated: None,
             announced_connected: false,
             mouse_buttons_mask: 0,
             last_pointer: (0, 0),
             display_topology_origins: HashMap::new(),
             displays: BTreeMap::new(),
-            cached_frame: None,
+            last_published_frame: None,
             usbredir_channel_ids: Vec::new(),
             webdav_channel_ids: Vec::new(),
             mounted_iso_channel: None,
@@ -477,6 +480,9 @@ impl SpiceSessionBridge {
         placements: &[(u8, u32, u32, u32, u32)],
         graphics_epoch: u64,
     ) -> Option<RemoteDesktopHelperEvent> {
+        if placements.is_empty() || size.width == 0 || size.height == 0 {
+            return None;
+        }
         let composite = if placements.len() == 1 {
             self.displays[&placements[0].0].pixels.clone()
         } else {
@@ -486,7 +492,7 @@ impl SpiceSessionBridge {
             let mut buf = vec![0u8; total_bytes];
             for &(id, px, py, pw, ph) in placements {
                 if let Some(surface) = self.displays.get(&id) {
-                    blit_rgba_rect(
+                    blit_pixel_rect(
                         &mut buf,
                         size.width as usize,
                         size.height as usize,
@@ -500,9 +506,9 @@ impl SpiceSessionBridge {
             }
             buf
         };
-        self.cached_frame = Some((size.width, size.height, graphics_epoch, composite.clone()));
+        self.last_published_frame = Some((size.width, size.height, graphics_epoch));
         Some(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Rgba8, composite)
+            frame: RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Bgra8, composite)
                 .with_graphics_epoch(graphics_epoch),
         })
     }
@@ -575,8 +581,10 @@ impl SpiceSessionBridge {
             HelperEvent::Connected { capabilities, .. } => {
                 self.usbredir_channel_ids = capabilities.usbredir_channel_ids.clone();
                 self.webdav_channel_ids = capabilities.webdav_channel_ids.clone();
+                let negotiated = capabilities_from_spice(&capabilities, self.encrypted);
+                self.negotiated = Some(negotiated.clone());
                 out_events.push(RemoteDesktopHelperEvent::CapabilitiesNegotiated {
-                    capabilities: capabilities_from_spice(&capabilities, self.encrypted),
+                    capabilities: negotiated,
                 });
                 if !self.announced_connected {
                     self.announced_connected = true;
@@ -630,6 +638,24 @@ impl SpiceSessionBridge {
                     });
                 }
             }
+            HelperEvent::AgentState { state, features, .. } => {
+                let resize = match state {
+                    HelperAgentStateKind::Negotiating => NegotiatedCapabilityStatus::Unknown,
+                    HelperAgentStateKind::Ready if features.is_some_and(|f| f.monitor_config) => {
+                        NegotiatedCapabilityStatus::Supported
+                    }
+                    _ => NegotiatedCapabilityStatus::Unsupported,
+                };
+                if let Some(caps) = &mut self.negotiated
+                    && caps.resize != resize
+                {
+                    caps.resize = resize;
+                    caps.multi_monitor = resize;
+                    out_events.push(RemoteDesktopHelperEvent::CapabilitiesNegotiated {
+                        capabilities: caps.clone(),
+                    });
+                }
+            }
             HelperEvent::Topology {
                 display_channel_id,
                 graphics_epoch,
@@ -660,7 +686,7 @@ impl SpiceSessionBridge {
                 surface_height,
                 rect,
                 full_refresh,
-                pixels,
+                mut pixels,
                 ..
             } => {
                 if surface_id != 0 || surface_width == 0 || surface_height == 0 {
@@ -673,6 +699,8 @@ impl SpiceSessionBridge {
                     Some(bytes) => bytes,
                     None => return (out_events, out_requests),
                 };
+                // Convert incoming RGBA8 once into GPUI's native opaque BGRA8 order.
+                convert_rgba_to_opaque_bgra(&mut pixels);
                 let is_full_rect = rect.x == 0
                     && rect.y == 0
                     && rect.width == surface_width
@@ -695,7 +723,7 @@ impl SpiceSessionBridge {
                 if is_full_rect && pixels.len() == expected_surface_bytes {
                     entry.pixels.copy_from_slice(&pixels);
                 } else {
-                    blit_rgba_rect(
+                    blit_pixel_rect(
                         &mut entry.pixels,
                         surface_width as usize,
                         surface_height as usize,
@@ -724,9 +752,8 @@ impl SpiceSessionBridge {
                 }
 
                 let cache_size_matches = self
-                    .cached_frame
-                    .as_ref()
-                    .is_some_and(|(w, h, _, _)| *w == total_w && *h == total_h);
+                    .last_published_frame
+                    .is_some_and(|(w, h, _)| w == total_w && h == total_h);
                 let emit_full_frame = !cache_size_matches
                     || layout_changed
                     || (self.displays.len() == 1 && full_refresh && is_full_rect);
@@ -736,27 +763,12 @@ impl SpiceSessionBridge {
                 } else {
                     let dest_x = ox.saturating_add(rect.x.max(0) as u32);
                     let dest_y = oy.saturating_add(rect.y.max(0) as u32);
-                    if let Some((w, h, ref mut epoch, ref mut cached)) = self.cached_frame
-                        && w == total_w
-                        && h == total_h
-                    {
-                        *epoch = graphics_epoch;
-                        blit_rgba_rect(
-                            cached,
-                            w as usize,
-                            h as usize,
-                            &pixels,
-                            dest_x as usize,
-                            dest_y as usize,
-                            rect.width as usize,
-                            rect.height as usize,
-                        );
-                    }
+                    self.last_published_frame = Some((total_w, total_h, graphics_epoch));
                     out_events.push(RemoteDesktopHelperEvent::FrameUpdate {
                         update: RemoteDesktopFrameUpdate {
                             size,
                             rect: RemoteDesktopRect::new(dest_x, dest_y, rect.width, rect.height),
-                            format: RemoteDesktopFrameFormat::Rgba8,
+                            format: RemoteDesktopFrameFormat::Bgra8,
                             compression: RemoteDesktopFrameCompression::None,
                             bytes: pixels,
                             graphics_epoch,
@@ -1169,6 +1181,32 @@ impl SpiceSessionBridge {
                     }
                 }
             }
+            RemoteDesktopHelperRequest::Text { text } if !self.config.read_only => {
+                for ch in text.chars() {
+                    if let Some((code, needs_shift)) = ascii_char_to_xt_scancode(ch) {
+                        if needs_shift {
+                            out_requests.push(HelperRequest::KeyCode {
+                                code: 0x2A, // Left Shift XT make code
+                                state: HelperKeyState::Pressed,
+                            });
+                        }
+                        out_requests.push(HelperRequest::KeyCode {
+                            code,
+                            state: HelperKeyState::Pressed,
+                        });
+                        out_requests.push(HelperRequest::KeyCode {
+                            code,
+                            state: HelperKeyState::Released,
+                        });
+                        if needs_shift {
+                            out_requests.push(HelperRequest::KeyCode {
+                                code: 0x2A,
+                                state: HelperKeyState::Released,
+                            });
+                        }
+                    }
+                }
+            }
             RemoteDesktopHelperRequest::SynchronizeLockKeys { keys } if !self.config.read_only => {
                 out_requests.push(HelperRequest::Modifiers {
                     bits: lock_keys_bits(keys),
@@ -1224,15 +1262,10 @@ impl SpiceSessionBridge {
                 }
             }
             RemoteDesktopHelperRequest::RequestFrame => {
-                if let Some((width, height, graphics_epoch, ref pixels)) = self.cached_frame {
-                    out_events.push(RemoteDesktopHelperEvent::Frame {
-                        frame: RemoteDesktopFrame::new(
-                            RemoteDesktopSize { width, height },
-                            RemoteDesktopFrameFormat::Rgba8,
-                            pixels.clone(),
-                        )
-                        .with_graphics_epoch(graphics_epoch),
-                    });
+                if let Some((_, _, graphics_epoch)) = self.last_published_frame {
+                    let (width, height, placements) = self.compute_display_layout();
+                    let size = RemoteDesktopSize { width, height };
+                    out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
                 }
             }
             RemoteDesktopHelperRequest::SpiceMountIso { path } => {
@@ -1407,7 +1440,7 @@ impl SpiceSessionBridge {
     }
 }
 
-fn blit_rgba_rect(
+fn blit_pixel_rect(
     dst: &mut [u8],
     dst_w: usize,
     dst_h: usize,
@@ -1473,14 +1506,170 @@ fn layout_to_monitor_request(layout: &RemoteDesktopMonitorLayout) -> HelperReque
     HelperRequest::MonitorLayout { monitors }
 }
 
+fn convert_rgba_to_opaque_bgra(bytes: &mut [u8]) {
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
+    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
+    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
+
+    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let word = u128::from_le_bytes(*chunk);
+        let bgra = OPAQUE_ALPHA_U128_LE
+            | (word & G_MASK_U128_LE)
+            | ((word & B_MASK_U128_LE) >> 16)
+            | ((word & R_MASK_U128_LE) << 16);
+        *chunk = bgra.to_le_bytes();
+    }
+    for pixel in remainder.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 0xff;
+    }
+}
+
+/// Maps GPUI's compact lowercase key names (e.g. `up`, `enter`, `control`, `f1`, `-`)
+/// onto the DOM `KeyboardEvent.code` names accepted by `dom_code_to_xt_scancode`,
+/// while passing existing DOM codes (`ArrowUp`, `KeyA`, `ControlLeft`, ...) through unchanged.
 fn normalize_spice_key_code(code: &str) -> std::borrow::Cow<'_, str> {
+    if matches!(code, "\n" | "\r") {
+        return std::borrow::Cow::Borrowed("Enter");
+    }
+    if code == "\t" {
+        return std::borrow::Cow::Borrowed("Tab");
+    }
+    if code == " " {
+        return std::borrow::Cow::Borrowed("Space");
+    }
     if code.len() == 1 {
         let ch = code.as_bytes()[0];
         if ch.is_ascii_alphabetic() {
             return std::borrow::Cow::Owned(format!("Key{}", (ch as char).to_ascii_uppercase()));
         }
+        if ch.is_ascii_digit() {
+            return std::borrow::Cow::Owned(format!("Digit{}", ch as char));
+        }
+        let mapped = match ch as char {
+            '-' | '_' => "Minus",
+            '=' | '+' => "Equal",
+            '[' | '{' => "BracketLeft",
+            ']' | '}' => "BracketRight",
+            '\\' | '|' => "Backslash",
+            ';' | ':' => "Semicolon",
+            '\'' | '"' => "Quote",
+            '`' | '~' => "Backquote",
+            ',' | '<' => "Comma",
+            '.' | '>' => "Period",
+            '/' | '?' => "Slash",
+            '!' => "Digit1",
+            '@' => "Digit2",
+            '#' => "Digit3",
+            '$' => "Digit4",
+            '%' => "Digit5",
+            '^' => "Digit6",
+            '&' => "Digit7",
+            '*' => "Digit8",
+            '(' => "Digit9",
+            ')' => "Digit0",
+            _ => return std::borrow::Cow::Borrowed(code),
+        };
+        return std::borrow::Cow::Borrowed(mapped);
     }
-    std::borrow::Cow::Borrowed(code)
+    let lowered = code.trim().to_ascii_lowercase();
+    let mapped = match lowered.as_str() {
+        "escape" | "esc" => "Escape",
+        "backspace" => "Backspace",
+        "tab" => "Tab",
+        "enter" | "return" | "enterkey" | "returnkey" | "newline" | "linefeed"
+        | "carriagereturn" => "Enter",
+        "space" => "Space",
+        "up" | "arrowup" => "ArrowUp",
+        "down" | "arrowdown" => "ArrowDown",
+        "left" | "arrowleft" => "ArrowLeft",
+        "right" | "arrowright" => "ArrowRight",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "page_up" | "pgup" => "PageUp",
+        "pagedown" | "page_down" | "pgdn" => "PageDown",
+        "insert" | "ins" => "Insert",
+        "delete" | "del" => "Delete",
+        "control" | "ctrl" | "controlleft" | "ctrlleft" => "ControlLeft",
+        "controlright" | "ctrlright" => "ControlRight",
+        "shift" | "shiftleft" => "ShiftLeft",
+        "shiftright" => "ShiftRight",
+        "alt" | "altleft" => "AltLeft",
+        "altright" | "altgraph" | "altgr" => "AltRight",
+        "meta" | "command" | "cmd" | "super" | "win" | "windows" | "metaleft" | "osleft"
+        | "superleft" | "winleft" => "MetaLeft",
+        "metaright" | "osright" | "superright" | "winright" => "MetaRight",
+        "capslock" | "caps_lock" => "CapsLock",
+        "numlock" | "num_lock" => "NumLock",
+        "scrolllock" | "scroll_lock" => "ScrollLock",
+        "printscreen" | "print" | "snapshot" => "PrintScreen",
+        "contextmenu" | "context_menu" | "menu" | "apps" => "ContextMenu",
+        "f1" => "F1",
+        "f2" => "F2",
+        "f3" => "F3",
+        "f4" => "F4",
+        "f5" => "F5",
+        "f6" => "F6",
+        "f7" => "F7",
+        "f8" => "F8",
+        "f9" => "F9",
+        "f10" => "F10",
+        "f11" => "F11",
+        "f12" => "F12",
+        "numpadenter" | "keypadenter" | "keypad_enter" | "kpenter" | "kp_enter" | "num_enter"
+        | "numpad_enter" => "NumpadEnter",
+        "numpad0" | "numpadinsert" => "Numpad0",
+        "numpad1" | "numpadend" => "Numpad1",
+        "numpad2" | "numpaddown" => "Numpad2",
+        "numpad3" | "numpadpagedown" => "Numpad3",
+        "numpad4" | "numpadleft" => "Numpad4",
+        "numpad5" | "numpadclear" => "Numpad5",
+        "numpad6" | "numpadright" => "Numpad6",
+        "numpad7" | "numpadhome" => "Numpad7",
+        "numpad8" | "numpadup" => "Numpad8",
+        "numpad9" | "numpadpageup" => "Numpad9",
+        "numpaddecimal" | "numpaddelete" => "NumpadDecimal",
+        "numpadadd" => "NumpadAdd",
+        "numpadsubtract" => "NumpadSubtract",
+        "numpadmultiply" => "NumpadMultiply",
+        "numpaddivide" => "NumpadDivide",
+        _ => return std::borrow::Cow::Borrowed(code),
+    };
+    std::borrow::Cow::Borrowed(mapped)
+}
+
+fn ascii_char_to_xt_scancode(ch: char) -> Option<(u32, bool)> {
+    let needs_shift = ch.is_ascii_uppercase()
+        || matches!(
+            ch,
+            '!' | '@'
+                | '#'
+                | '$'
+                | '%'
+                | '^'
+                | '&'
+                | '*'
+                | '('
+                | ')'
+                | '_'
+                | '+'
+                | '{'
+                | '}'
+                | '|'
+                | ':'
+                | '"'
+                | '~'
+                | '<'
+                | '>'
+                | '?'
+        );
+    let mut buf = [0u8; 4];
+    let text = ch.encode_utf8(&mut buf);
+    let normalized = normalize_spice_key_code(text);
+    let code = dom_code_to_xt_scancode(normalized.as_ref())?;
+    Some((code, needs_shift))
 }
 
 fn apply_spice_pcm_volume(pcm_s16le: &mut [u8], channels: usize, volumes: &[u16]) {
@@ -1506,6 +1695,87 @@ fn apply_spice_pcm_volume(pcm_s16le: &mut [u8], channels: usize, volumes: &[u16]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_follows_guest_monitor_support_without_losing_channel_capabilities() {
+        use oxide_spice_helper_protocol::HelperAgentFeatures;
+        let mut bridge = SpiceSessionBridge::new(SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("guest.test", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: Default::default(),
+            initial_size: RemoteDesktopSize {
+                width: 1024,
+                height: 768,
+            },
+            monitor_layout: Default::default(),
+        });
+        let (events, _) = bridge.handle_spice_event(HelperEvent::Connected {
+            session_id: 1,
+            capabilities: HelperChannelCapabilities {
+                inputs: true,
+                raw_scancodes: false,
+                cursor: false,
+                agent: true,
+                playback_channel_ids: vec![],
+                record_channel_ids: vec![],
+                port_channel_ids: vec![],
+                webdav_channel_ids: vec![1],
+                usbredir_channel_ids: vec![],
+                smartcard_channel_ids: vec![],
+            },
+        });
+        let check = |events: &[RemoteDesktopHelperEvent], expected| {
+            let caps = events
+                .iter()
+                .find_map(|event| match event {
+                    RemoteDesktopHelperEvent::CapabilitiesNegotiated { capabilities } => {
+                        Some(capabilities)
+                    }
+                    _ => None,
+                })
+                .expect("guest resize capability change");
+            assert_eq!((caps.resize, caps.multi_monitor), (expected, expected));
+            assert_eq!(caps.spice_webdav, NegotiatedCapabilityStatus::Supported);
+        };
+        check(&events, NegotiatedCapabilityStatus::Unknown);
+        let features = HelperAgentFeatures {
+            monitor_config: true,
+            clipboard_by_demand: false,
+            clipboard_selection: false,
+            clipboard_grab_serial: false,
+            sparse_monitors: false,
+            monitor_positions: false,
+            monitor_physical_size: false,
+            file_transfer_disabled: false,
+            file_transfer_detailed_errors: false,
+            audio_volume_sync: false,
+            graphics_device_info: false,
+        };
+        for (state, features, expected) in [
+            (
+                HelperAgentStateKind::Ready,
+                Some(features),
+                NegotiatedCapabilityStatus::Supported,
+            ),
+            (
+                HelperAgentStateKind::Disconnected,
+                None,
+                NegotiatedCapabilityStatus::Unsupported,
+            ),
+        ] {
+            let (events, _) = bridge.handle_spice_event(HelperEvent::AgentState {
+                connection_generation: 1,
+                agent_generation: 1,
+                state,
+                reason: None,
+                features,
+            });
+            check(&events, expected);
+        }
+    }
 
     #[test]
     fn builds_tls_and_proxy_connect_options_without_leaking_ticket() {
@@ -1736,11 +2006,22 @@ mod tests {
             _ => None,
         });
         let frame = frame.expect("second display should emit composite full frame");
+        assert_eq!(frame.format, RemoteDesktopFrameFormat::Bgra8);
         assert_eq!(frame.size.width, 4);
         assert_eq!(frame.size.height, 2);
-        // Pixel (0, 0) is red (display 0), pixel (2, 0) is blue (display 1).
-        assert_eq!(&frame.bytes[0..4], &[255, 0, 0, 255]);
-        assert_eq!(&frame.bytes[8..12], &[0, 0, 255, 255]);
+        // Pixel (0, 0) is red in BGRA (display 0), pixel (2, 0) is blue in BGRA (display 1).
+        assert_eq!(&frame.bytes[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&frame.bytes[8..12], &[255, 0, 0, 255]);
+
+        // RequestFrame recomposites from live displays without keeping a duplicate backing buffer.
+        let (_, recovery_events) =
+            bridge.handle_host_request(RemoteDesktopHelperRequest::RequestFrame);
+        let [RemoteDesktopHelperEvent::Frame { frame: recovered }] = recovery_events.as_slice()
+        else {
+            panic!("RequestFrame should emit a composite BGRA frame");
+        };
+        assert_eq!(recovered.format, RemoteDesktopFrameFormat::Bgra8);
+        assert_eq!(recovered.bytes, frame.bytes);
 
         // Pointer at x=3, y=1 lands on display 1 local coordinate (1, 1).
         let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::MouseMove {
@@ -1772,8 +2053,9 @@ mod tests {
         let [RemoteDesktopHelperEvent::Frame { frame }] = events.as_slice() else {
             panic!("rearranging idle displays must publish their new positions");
         };
-        assert_eq!(&frame.bytes[..4], &[0, 0, 255, 255]);
-        assert_eq!(&frame.bytes[8..12], &[255, 0, 0, 255]);
+        assert_eq!(frame.format, RemoteDesktopFrameFormat::Bgra8);
+        assert_eq!(&frame.bytes[..4], &[255, 0, 0, 255]);
+        assert_eq!(&frame.bytes[8..12], &[0, 0, 255, 255]);
         let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::MouseMove { x: 3, y: 1 });
         assert!(matches!(reqs.as_slice(), [HelperRequest::PointerPosition {
             x: 1, y: 1, display_id: 0, ..
@@ -1835,5 +2117,96 @@ mod tests {
         let pem = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
         let certs = parse_pem_certificates(pem).unwrap();
         assert_eq!(certs, vec![vec![1, 2, 3]]);
+    }
+
+    #[test]
+    fn forwards_gpui_arrow_navigation_modifier_and_text_keys() {
+        let mut bridge = SpiceSessionBridge::new(SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("spice.test", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 800,
+                height: 600,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        });
+
+        let cases = [
+            ("up", 0xE048),
+            ("down", 0xE050),
+            ("left", 0xE04B),
+            ("right", 0xE04D),
+            ("ArrowUp", 0xE048),
+            ("ArrowDown", 0xE050),
+            ("ArrowLeft", 0xE04B),
+            ("ArrowRight", 0xE04D),
+            ("enter", 0x1C),
+            ("escape", 0x01),
+            ("backspace", 0x0E),
+            ("tab", 0x0F),
+            ("space", 0x39),
+            ("delete", 0xE053),
+            ("insert", 0xE052),
+            ("home", 0xE047),
+            ("end", 0xE04F),
+            ("pageup", 0xE049),
+            ("pagedown", 0xE051),
+            ("f1", 0x3B),
+            ("f12", 0x58),
+            ("control", 0x1D),
+            ("shift", 0x2A),
+            ("alt", 0x38),
+            ("meta", 0xE05B),
+            ("1", 0x02),
+            ("-", 0x0C),
+            ("/", 0x35),
+        ];
+
+        for (code, expected_scancode) in cases {
+            for (host_state, expected_state) in [
+                (RemoteDesktopKeyState::Pressed, HelperKeyState::Pressed),
+                (RemoteDesktopKeyState::Released, HelperKeyState::Released),
+            ] {
+                let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::Key {
+                    key: oxideterm_remote_desktop::RemoteDesktopKey {
+                        code: code.to_string(),
+                        text: None,
+                        alt: false,
+                        ctrl: false,
+                        shift: false,
+                        meta: false,
+                    },
+                    state: host_state,
+                });
+                assert!(
+                    matches!(
+                        reqs.as_slice(),
+                        [HelperRequest::KeyCode { code: sc, state }]
+                            if *sc == expected_scancode && *state == expected_state
+                    ),
+                    "key {code:?} ({host_state:?}) expected 0x{expected_scancode:X}, got {reqs:?}"
+                );
+            }
+        }
+
+        // Text injection sends Shift around uppercase letters and Enter for newline.
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::Text {
+            text: "A\n".into(),
+        });
+        assert!(matches!(
+            reqs.as_slice(),
+            [
+                HelperRequest::KeyCode { code: 0x2A, state: HelperKeyState::Pressed },
+                HelperRequest::KeyCode { code: 0x1E, state: HelperKeyState::Pressed },
+                HelperRequest::KeyCode { code: 0x1E, state: HelperKeyState::Released },
+                HelperRequest::KeyCode { code: 0x2A, state: HelperKeyState::Released },
+                HelperRequest::KeyCode { code: 0x1C, state: HelperKeyState::Pressed },
+                HelperRequest::KeyCode { code: 0x1C, state: HelperKeyState::Released },
+            ]
+        ));
     }
 }

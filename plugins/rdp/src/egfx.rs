@@ -696,8 +696,10 @@ impl EgfxRenderer {
                 + usize::from(region.x) * EGFX_BYTES_PER_PIXEL;
             let destination_start = (usize::from(destination_y_u16) + row) * destination_stride
                 + usize::from(destination_x_u16) * EGFX_BYTES_PER_PIXEL;
-            self.desktop_pixels[destination_start..destination_start + row_bytes]
-                .copy_from_slice(&surface.pixels[source_start..source_start + row_bytes]);
+            copy_rgba_row_to_opaque_bgra(
+                &mut self.desktop_pixels[destination_start..destination_start + row_bytes],
+                &surface.pixels[source_start..source_start + row_bytes],
+            );
         }
         self.queue_desktop_dirty(RemoteDesktopRect::new(
             destination_x,
@@ -767,7 +769,7 @@ impl EgfxRenderer {
                 Ok(RemoteDesktopFrameUpdate::new(
                     size,
                     dirty,
-                    RemoteDesktopFrameFormat::Rgba8,
+                    RemoteDesktopFrameFormat::Bgra8,
                     copy_rgba_region_u32(&self.desktop_pixels, desktop_width, dirty)?,
                 )
                 .with_graphics_epoch(self.graphics_epoch)
@@ -817,7 +819,7 @@ impl EgfxRenderer {
         let event = RemoteDesktopHelperEvent::Frame {
             frame: RemoteDesktopFrame::new(
                 size,
-                RemoteDesktopFrameFormat::Rgba8,
+                RemoteDesktopFrameFormat::Bgra8,
                 self.desktop_pixels.clone(),
             )
             .with_graphics_epoch(self.graphics_epoch)
@@ -857,6 +859,32 @@ impl EgfxRenderer {
         let _ = self
             .output_tx
             .send_control(ClientRdpOutput::ProtocolFailure(message));
+    }
+}
+
+/// Converts composited EGFX surface rows from RGBA into GPUI's native opaque BGRA
+/// byte order once so the host never has to byte-swap full desktop frames.
+fn copy_rgba_row_to_opaque_bgra(dst_row: &mut [u8], src_row: &[u8]) {
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
+    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
+    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
+
+    let (dst_chunks, dst_rem) = dst_row.as_chunks_mut::<16>();
+    let (src_chunks, src_rem) = src_row.as_chunks::<16>();
+    for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+        let word = u128::from_le_bytes(*src);
+        let bgra = OPAQUE_ALPHA_U128_LE
+            | (word & G_MASK_U128_LE)
+            | ((word & B_MASK_U128_LE) >> 16)
+            | ((word & R_MASK_U128_LE) << 16);
+        *dst = bgra.to_le_bytes();
+    }
+    for (dst, src) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = 0xff;
     }
 }
 
@@ -1162,8 +1190,8 @@ mod tests {
         else {
             panic!("expected an EGFX base frame");
         };
-        assert_eq!(frame.format, RemoteDesktopFrameFormat::Rgba8);
-        assert_eq!(frame.bytes, red);
+        assert_eq!(frame.format, RemoteDesktopFrameFormat::Bgra8);
+        assert_eq!(frame.bytes, [0, 0, 255, 255].repeat(4));
     }
 
     #[test]
@@ -1270,6 +1298,7 @@ mod tests {
         else {
             panic!("expected the recovery base frame");
         };
-        assert_eq!(frame.bytes, vec![7, 8, 9, 255, 10, 11, 12, 255]);
+        assert_eq!(frame.format, RemoteDesktopFrameFormat::Bgra8);
+        assert_eq!(frame.bytes, vec![9, 8, 7, 255, 12, 11, 10, 255]);
     }
 }

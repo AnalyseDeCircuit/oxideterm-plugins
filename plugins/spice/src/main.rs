@@ -50,7 +50,7 @@ fn run() -> Result<(), String> {
     }
     let mut reader = BufReader::new(io::stdin());
     let writer: EventWriter = Arc::new(Mutex::new(BufWriter::with_capacity(
-        64 * 1024,
+        256 * 1024,
         io::stdout(),
     )));
 

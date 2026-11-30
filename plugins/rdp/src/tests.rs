@@ -1006,6 +1006,7 @@ fn graphics_accumulator_promotes_large_dirty_area_to_base_frame() {
         ..ClientRdpFrameState::default()
     };
 
+    // 2x2 = 4/12 (33%) stays on the dirty-rect path instead of promoting to a full base frame.
     send_client_rdp_graphics_update(
         &output_tx,
         &image,
@@ -1014,6 +1015,21 @@ fn graphics_accumulator_promotes_large_dirty_area_to_base_frame() {
             top: 0,
             right: 1,
             bottom: 1,
+        },
+        &mut frame_state,
+    )
+    .expect("moderate dirty update should stay queued");
+    assert!(output_rx.graphics_rx.try_recv().is_err());
+
+    // Extending to 3x3 = 9/12 (75%) meets the base-frame promotion threshold.
+    send_client_rdp_graphics_update(
+        &output_tx,
+        &image,
+        InclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 2,
         },
         &mut frame_state,
     )

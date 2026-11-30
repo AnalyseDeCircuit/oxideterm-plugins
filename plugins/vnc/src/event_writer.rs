@@ -12,7 +12,7 @@ use oxideterm_remote_desktop::{
     REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS, RemoteDesktopHelperEvent, write_event_line,
 };
 
-const VNC_STDOUT_BUFFER_CAPACITY: usize = 64 * 1024;
+const VNC_STDOUT_BUFFER_CAPACITY: usize = 256 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct SharedEventWriter {

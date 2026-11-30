@@ -185,7 +185,20 @@ fn read_tight_jpeg(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRect
         return Err("VNC Tight JPEG dimensions do not match its rectangle.".to_string());
     }
     let mut bgra = rgba.into_raw();
-    for pixel in bgra.chunks_exact_mut(4) {
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
+    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
+    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
+    let (chunks, remainder) = bgra.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let word = u128::from_le_bytes(*chunk);
+        let converted = OPAQUE_ALPHA_U128_LE
+            | (word & G_MASK_U128_LE)
+            | ((word & B_MASK_U128_LE) >> 16)
+            | ((word & R_MASK_U128_LE) << 16);
+        *chunk = converted.to_le_bytes();
+    }
+    for pixel in remainder.chunks_exact_mut(4) {
         pixel.swap(0, 2);
         pixel[3] = u8::MAX;
     }

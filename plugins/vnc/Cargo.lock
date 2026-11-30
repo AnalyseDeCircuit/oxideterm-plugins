@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",

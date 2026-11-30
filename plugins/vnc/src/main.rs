@@ -1435,9 +1435,17 @@ fn try_opaque_bgra_buffer(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 fn set_bgra_alpha_opaque(bytes: &mut [u8]) {
-    for pixel in bytes.chunks_exact_mut(4) {
-        // VNC requests 32-bit/24-depth true color, so the fourth byte is
-        // transport padding rather than framebuffer transparency.
+    // VNC requests 32-bit/24-depth true color, so the fourth byte is
+    // transport padding rather than framebuffer transparency.
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let word = u128::from_le_bytes(*chunk);
+        if (word & OPAQUE_ALPHA_U128_LE) != OPAQUE_ALPHA_U128_LE {
+            *chunk = (word | OPAQUE_ALPHA_U128_LE).to_le_bytes();
+        }
+    }
+    for pixel in remainder.chunks_exact_mut(4) {
         pixel[3] = 0xff;
     }
 }
