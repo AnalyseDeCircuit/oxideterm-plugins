@@ -1,0 +1,41 @@
+name: Sync marketplace issue labels
+
+on:
+  issues:
+    types: [opened, edited, reopened, closed, transferred]
+  push:
+    branches: [main]
+    paths: ['registry/v2/index.json', 'scripts/listing-labels.mjs', '.github/workflows/listing-labels.yml']
+  # The catalog publisher pushes with GITHUB_TOKEN, which does not trigger push workflows.
+  workflow_run:
+    workflows: ['Publish plugin catalog']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: marketplace-issue-labels
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { syncListingLabels } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/listing-labels.mjs`);
+            await syncListingLabels({ github, context });

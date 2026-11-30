@@ -6,6 +6,8 @@
 
 本仓库不接受 Pull Request。首次收录、版本更新和展示信息修改都通过 [Plugin listing request](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues/new?template=plugin-submission.yml) Issue 提交，目录由维护者审核并直接更新。
 
+申请单上的 `catalog: listed` 和 `catalog: not listed` 按已发布 v2 目录中的插件 ID 自动更新，包括已关闭的申请。已收录插件申请更新时，如果所报版本尚未发布，会额外标记 `catalog: version missing`。标签只说明市场现状，不会批准展示信息变更、关闭申请或自动上架第三方包。
+
 ## 首次发布
 
 ### 市场分类

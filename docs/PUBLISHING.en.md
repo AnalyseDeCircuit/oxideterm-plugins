@@ -6,6 +6,8 @@ This guide is for authors who want to publish a plugin in the OxideTerm marketpl
 
 This repository does not accept Pull Requests. Submit new listings, package updates, and metadata changes through a [Plugin listing request](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues/new?template=plugin-submission.yml) Issue. The maintainer reviews the request and updates the catalog directly.
 
+Submission issues, including closed ones, carry `catalog: listed` or `catalog: not listed` according to the plugin ID in the published v2 catalog. An update to a listed plugin also gets `catalog: version missing` if the requested version is absent from its published history. These labels describe the marketplace; they do not approve metadata changes, close issues or publish third-party packages.
+
 ## First release
 
 ### Marketplace categories

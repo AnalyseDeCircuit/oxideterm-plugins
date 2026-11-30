@@ -1,0 +1,23 @@
+{
+  "id": "io.github.bilityleu.docker-discovery",
+  "name": "Docker Discovery",
+  "description": "Discover running containers in a configured Docker context, group them by Compose project, and open an interactive shell in the selected container.",
+  "author": "BilityLeu",
+  "homepage": "https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/docker-v0.1.1/plugins/docker",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/blob/docker-v0.1.1/LICENSE",
+  "tags": [
+    "host-sources"
+  ],
+  "updatedAt": "2026-11-30T10:17:29.847Z",
+  "listedAt": "2026-11-30T10:17:31.300Z",
+  "latestReleaseAt": "2026-11-30T08:28:00Z",
+  "order": 70,
+  "legacy": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.4.2"
+    },
+    "minOxidetermVersion": "2.4.3"
+  }
+}

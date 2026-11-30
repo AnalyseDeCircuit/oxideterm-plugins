@@ -1,0 +1,104 @@
+{
+  "id": "io.github.bilityleu.jumpserver-discovery",
+  "name": "JumpServer Discovery",
+  "description": "Discover assets authorized for a JumpServer user, show their permission-tree groups, and open an asset with an authorized account through OxideTerm’s native SSH client.",
+  "author": "BilityLeu",
+  "homepage": "https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/jumpserver-v0.1.1/plugins/jumpserver",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/blob/jumpserver-v0.1.1/LICENSE",
+  "tags": [
+    "host-sources"
+  ],
+  "updatedAt": "2026-11-30T10:17:31.274Z",
+  "listedAt": "2026-11-30T10:17:31.310Z",
+  "latestReleaseAt": "2026-11-30T08:29:47Z",
+  "version": "0.1.1",
+  "engines": {
+    "oxideterm": ">2.4.2"
+  },
+  "minOxidetermVersion": "2.4.3",
+  "packages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-apple-darwin.zip",
+      "checksum": "sha256:3c6ebab950f17c543eb82a7b6b027be64050cb56baf62ae8663f801e07c6c0fd",
+      "size": 1852869
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-pc-windows-msvc.zip",
+      "checksum": "sha256:4f3ac6edb78a4d5392379035c4650eed689a03c5c605e066dddc40246c958f75",
+      "size": 1596153
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-unknown-linux-gnu.zip",
+      "checksum": "sha256:30c4706c36c1158e3c6972ecd459205651bbbfc4b3c9b263651b844002ae09dc",
+      "size": 2022565
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-apple-darwin.zip",
+      "checksum": "sha256:0dd6e59579ed0fccc9ca8b0725d752702339d5839578befd24743952e82550cb",
+      "size": 1940875
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-pc-windows-msvc.zip",
+      "checksum": "sha256:ed21ff80ec8d13fdf2878e40a103ba471ab1dea9aa0725c238fce2c8cecd3455",
+      "size": 1691732
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-unknown-linux-gnu.zip",
+      "checksum": "sha256:991f45dc1f1aa837c4a7cbcfc9ca80c6e9063033ed9a185ed77ce757ea4851cc",
+      "size": 2040851
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">2.4.2"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-apple-darwin.zip",
+          "checksum": "sha256:3c6ebab950f17c543eb82a7b6b027be64050cb56baf62ae8663f801e07c6c0fd",
+          "size": 1852869
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:4f3ac6edb78a4d5392379035c4650eed689a03c5c605e066dddc40246c958f75",
+          "size": 1596153
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:30c4706c36c1158e3c6972ecd459205651bbbfc4b3c9b263651b844002ae09dc",
+          "size": 2022565
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-apple-darwin.zip",
+          "checksum": "sha256:0dd6e59579ed0fccc9ca8b0725d752702339d5839578befd24743952e82550cb",
+          "size": 1940875
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:ed21ff80ec8d13fdf2878e40a103ba471ab1dea9aa0725c238fce2c8cecd3455",
+          "size": 1691732
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/jumpserver-v0.1.1/io.github.bilityleu.jumpserver-discovery-0.1.1-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:991f45dc1f1aa837c4a7cbcfc9ca80c6e9063033ed9a185ed77ce757ea4851cc",
+          "size": 2040851
+        }
+      ]
+    }
+  ]
+}

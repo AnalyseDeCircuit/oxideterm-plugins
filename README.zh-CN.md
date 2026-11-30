@@ -109,6 +109,10 @@ AI 编程 Agent (ACP) · RDP / VNC / Mosh · FIDO2 · 文件预览 · 43 种语�
 | 插件 | 作者 | 说明 |
 | --- | --- | --- |
 | [**MicroCon Helper**](https://github.com/allegrox/microcon-helper) | `xiaox` | 配置 MicroCon 串口桥接并监控运行状态 |
+| [**Docker Discovery**](https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/docker-v0.1.1/plugins/docker) | `BilityLeu` | 按 Compose 项目浏览运行中的容器，打开容器 Shell |
+| [**JumpServer Discovery**](https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/jumpserver-v0.1.1/plugins/jumpserver) | `BilityLeu` | 浏览已授权资产，选择有权限的账号通过 SSH 连接 |
+
+收录申请：[市场尚未收录](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues?q=is%3Aissue+label%3A%22catalog%3A+not+listed%22) · [市场已收录](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues?q=is%3Aissue+label%3A%22catalog%3A+listed%22)。
 
 ---
 

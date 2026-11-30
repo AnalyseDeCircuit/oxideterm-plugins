@@ -1,0 +1,23 @@
+{
+  "id": "io.github.bilityleu.jumpserver-discovery",
+  "name": "JumpServer Discovery",
+  "description": "Discover assets authorized for a JumpServer user, show their permission-tree groups, and open an asset with an authorized account through OxideTerm’s native SSH client.",
+  "author": "BilityLeu",
+  "homepage": "https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/jumpserver-v0.1.1/plugins/jumpserver",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/blob/jumpserver-v0.1.1/LICENSE",
+  "tags": [
+    "host-sources"
+  ],
+  "updatedAt": "2026-11-30T10:17:31.274Z",
+  "listedAt": "2026-11-30T10:17:31.310Z",
+  "latestReleaseAt": "2026-11-30T08:29:47Z",
+  "order": 71,
+  "legacy": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.4.2"
+    },
+    "minOxidetermVersion": "2.4.3"
+  }
+}

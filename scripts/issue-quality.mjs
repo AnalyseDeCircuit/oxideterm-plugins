@@ -17,7 +17,7 @@ function normalize(value) {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function sectionsIn(body) {
+export function sectionsIn(body) {
   const sections = new Map();
   let heading = null;
   let fence = null;

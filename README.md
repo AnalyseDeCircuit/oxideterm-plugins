@@ -109,6 +109,10 @@ Install Tree-sitter syntax highlighting and code folding on demand for OxideTerm
 | Plugin | Author | Description |
 | --- | --- | --- |
 | [**MicroCon Helper**](https://github.com/allegrox/microcon-helper) | `xiaox` | Configure MicroCon UART bridge and monitor status |
+| [**Docker Discovery**](https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/docker-v0.1.1/plugins/docker) | `BilityLeu` | Browse running containers by Compose project and open a shell |
+| [**JumpServer Discovery**](https://github.com/BilityLeu/oxideterm-discovery-plugins/tree/jumpserver-v0.1.1/plugins/jumpserver) | `BilityLeu` | Browse authorized assets and connect over SSH with an authorized account |
+
+Listing requests: [not yet in the marketplace](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues?q=is%3Aissue+label%3A%22catalog%3A+not+listed%22) · [already listed](https://github.com/AnalyseDeCircuit/oxideterm-plugins/issues?q=is%3Aissue+label%3A%22catalog%3A+listed%22).
 
 ---
 

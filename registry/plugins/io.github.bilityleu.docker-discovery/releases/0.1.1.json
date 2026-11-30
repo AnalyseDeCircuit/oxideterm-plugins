@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.4.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:f1c1ff50444089c7ec103b492b7a3ac5bbca75315c2551cb0a3e7050d409bda1",
+        "size": 619261
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:3ca04a57647795d75a21226e79e71a5396fa8d53766b4fd8e261ad2522b82795",
+        "size": 417713
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1f432dcb15a3d4765e16bafb41be2be05ec9981608f042c700940778e15d847c",
+        "size": 667763
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:e7690e98a27e86027f1d97a09e7158fac9c00e8d214335e94a4a4c68a7035c77",
+        "size": 634666
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:789f805f537fbc2cf34035f1b5b2a6a473e7da46112e710f04fa5714506282a6",
+        "size": 435230
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/BilityLeu/oxideterm-discovery-plugins/releases/download/docker-v0.1.1/io.github.bilityleu.docker-discovery-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:9be60bad57694108f6bb34827f1767b234f619111bc20b4bfcbabb26844e38b9",
+        "size": 686263
+      }
+    ]
+  },
+  "publishedAt": "2026-11-30T10:17:29.847Z"
+}
