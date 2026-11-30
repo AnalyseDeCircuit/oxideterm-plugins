@@ -1904,6 +1904,29 @@
         "checksum": "sha256:0ede4fefefcd4c77d4ae967d00fadcdcd4caf185b9523ddf71e0799645244036",
         "size": 5460
       }
+    },
+    {
+      "id": "com.oxideterm.remote-desktop.spice",
+      "name": "SPICE",
+      "description": "SPICE virtual machine consoles using OxideSpice with TLS, WebDAV folder sharing, virtual USB CD-ROM, clipboard, audio and file upload.",
+      "author": "OxideTerm",
+      "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/spice",
+      "license": "GPL-3.0-only",
+      "tags": [
+        "remote-connections"
+      ],
+      "updatedAt": "2026-11-30T10:42:30Z",
+      "listedAt": "2026-11-30T10:42:48.553Z",
+      "latestReleaseAt": "2026-11-30T10:42:30Z",
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">=2.4.3"
+      },
+      "history": {
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/677b3256557c38f8eedcdc3a6c406b20586a843ccb36e2cbbfbf49114f9ed451.json",
+        "checksum": "sha256:677b3256557c38f8eedcdc3a6c406b20586a843ccb36e2cbbfbf49114f9ed451",
+        "size": 4772
+      }
     }
   ]
 }
