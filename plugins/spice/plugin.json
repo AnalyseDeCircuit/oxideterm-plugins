@@ -1,0 +1,47 @@
+{
+  "id": "com.oxideterm.remote-desktop.spice",
+  "name": "SPICE",
+  "version": "0.1.0",
+  "description": "SPICE virtual machine consoles using OxideSpice with TLS, WebDAV folder sharing, virtual USB CD-ROM, clipboard, audio and file upload.",
+  "author": "OxideTerm",
+  "license": "GPL-3.0-only",
+  "repository": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/spice",
+  "tags": [
+    "remote-connections"
+  ],
+  "runtime": {
+    "kind": "remote-desktop",
+    "entry": "bin/oxideterm-spice-helper"
+  },
+  "permissions": {
+    "capabilities": [
+      "runtime.process.trusted"
+    ]
+  },
+  "engines": {
+    "oxideterm": ">=2.4.3"
+  },
+  "contributes": {
+    "remoteDesktop": {
+      "protocol": "spice",
+      "protocolVersion": 1,
+      "capabilities": {
+        "clipboardText": true,
+        "clipboardData": true,
+        "clipboardFiles": false,
+        "audioPlayback": true,
+        "audioCapture": false,
+        "multiMonitor": true,
+        "resize": true,
+        "cursor": true,
+        "binaryFrames": true,
+        "spiceTls": true,
+        "spiceWebdav": true,
+        "spiceUsbCdrom": true,
+        "spiceUsbRedirection": false,
+        "spiceFileUpload": true,
+        "spiceDisplayTuning": true
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "oxideterm-spice-helper"
+edition = "2024"
+license = "GPL-3.0-only"
+version = "0.1.0"
+
+[features]
+default = []
+
+[dependencies]
+oxide-spice-helper = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "63851ec77231a1b2647033394d6b8354b93136a4", default-features = false, features = ["tls-ring", "webdav"] }
+oxide-spice-helper-protocol = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "63851ec77231a1b2647033394d6b8354b93136a4" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "macros"] }
+
+[workspace]
