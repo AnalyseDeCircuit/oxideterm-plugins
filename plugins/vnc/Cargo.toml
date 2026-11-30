@@ -2,7 +2,7 @@
 name = "oxideterm-vnc-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.1.1"
+version = "0.2.0"
 
 [dependencies]
 oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
