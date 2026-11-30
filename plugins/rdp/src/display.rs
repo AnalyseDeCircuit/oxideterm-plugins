@@ -437,6 +437,8 @@ mod tests {
         let mut worker = RdpWorkerConfig {
             endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
             transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
             socks_proxy: None,
             size: RemoteDesktopSize {
                 width: 1280,

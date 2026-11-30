@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn start_rdp_worker(
     config: RdpWorkerConfig,
     writer: SharedEventWriter,
-    request_rx: mpsc::Receiver<RemoteDesktopHelperRequest>,
+    request_rx: RdpRequestReceiver,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("oxideterm-rdp-session".to_string())
@@ -27,7 +27,7 @@ pub(super) fn start_rdp_worker(
 pub(super) fn run_rdp_worker(
     mut config: RdpWorkerConfig,
     writer: SharedEventWriter,
-    request_rx: mpsc::Receiver<RemoteDesktopHelperRequest>,
+    request_rx: RdpRequestReceiver,
 ) -> Result<(), String> {
     let mut reconnecting = false;
     loop {
@@ -47,7 +47,7 @@ pub(super) fn run_rdp_worker(
             },
         )?;
 
-        let client = start_client_rdp_session(&config)?;
+        let client = start_client_rdp_session(&config, request_rx.waker())?;
         let read_only = config.read_only;
         let exit = run_client_rdp_loop(
             &writer,
@@ -108,12 +108,13 @@ pub(super) fn run_rdp_worker(
 
 pub(super) fn start_client_rdp_session(
     config: &RdpWorkerConfig,
+    waker: Arc<RdpLoopWaker>,
 ) -> Result<ClientRdpSession, String> {
     let client_config = build_client_rdp_config(config)?;
     let (input_tx, input_rx) = tokio_mpsc::unbounded_channel();
     let client_input_tx = input_tx.clone();
     let (client_output_tx, client_output_rx) =
-        client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
+        client_rdp_output_channel_with_waker(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY, waker);
 
     let join_handle = thread::Builder::new()
         .name("oxideterm-rdp-client".to_string())

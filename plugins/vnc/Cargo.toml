@@ -5,15 +5,27 @@ license = "GPL-3.0-only"
 version = "0.1.1"
 
 [dependencies]
-des = "0.9"
+oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+tokio = { version = "1.52", features = ["rt", "net", "time", "macros"] }
+des = { version = "0.9", features = ["zeroize"] }
+aes = { version = "0.9", features = ["zeroize"] }
+aes08 = { package = "aes", version = "0.8", features = ["zeroize"] }
+eax = "0.5"
+rsa = "0.9"
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha1 = "0.10"
+crypto-bigint = { version = "0.7", features = ["alloc","zeroize"] }
+md-5 = "0.10"
+getrandom = "0.3"
 flate2 = "1.1.9"
+lzokay = { version = "2.0.1", default-features = false, features = ["decompress"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "98a3155e9497401e447a2d88bcb2701382232c17" }
 native-tls = { version = "0.2", features = ["vendored"] }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
-oxideterm-atomic-file = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "570c541393ad7c7f01e85ba3441c9dab29ac3556" }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "570c541393ad7c7f01e85ba3441c9dab29ac3556" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "570c541393ad7c7f01e85ba3441c9dab29ac3556" }
+oxideterm-atomic-file = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "a7f8f4f728fbf4d0e55e0e36d1689452e2c6319e" }
 rsasl = { version = "2.3.1", default-features = false, features = ["config_builder", "plain", "provider", "scram-sha-1", "scram-sha-2", "std"] }
 sha2 = "0.10"
 tempfile = "3"

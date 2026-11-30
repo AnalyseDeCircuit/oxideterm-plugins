@@ -6,7 +6,7 @@ use std::{
     fmt, future,
     io::{self, BufRead, BufReader},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -87,6 +87,7 @@ mod client_session;
 mod clipboard;
 mod config;
 mod control;
+mod devices;
 mod diagnostics;
 mod display;
 mod egfx;
@@ -114,7 +115,6 @@ use frame::*;
 use input::*;
 
 const RDP_CLIENT_NAME: &str = "OxideTerm";
-const RDP_CLIENT_LOOP_POLL_INTERVAL: Duration = Duration::from_millis(8);
 const RDP_CLIENT_REQUEST_DRAIN_LIMIT: usize = 128;
 const RDP_CLIENT_OUTPUT_DRAIN_LIMIT: usize = 32;
 const RDP_CLIENT_OUTPUT_QUEUE_CAPACITY: usize = 64;
@@ -165,6 +165,13 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(windows)]
+    if let [mode, queue, driver] = args.as_slice()
+        && mode == "--spool"
+    {
+        return devices::winspool::submit(queue, driver)
+            .map_err(|_| "Windows print job failed.".to_owned());
+    }
     if !args.iter().any(|arg| arg == "--stdio") {
         return Err("pass --stdio to run the helper protocol boundary".to_string());
     }
@@ -195,6 +202,8 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         endpoint,
         transport_endpoint,
         socks_proxy,
+        shared_folder,
+        shared_folder_writable,
         password_available: _,
         username_available: _,
         size,
@@ -225,12 +234,14 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         return Ok(());
     }
 
-    let (request_tx, request_rx) = mpsc::channel();
+    let (request_tx, request_rx) = rdp_request_channel();
     let handle = start_rdp_worker(
         RdpWorkerConfig {
             endpoint,
             transport_endpoint,
             socks_proxy: socks_proxy.map(std::sync::Arc::new),
+            shared_folder,
+            shared_folder_writable,
             size,
             scale_factor: rdp_connector_scale_factor(scale_factor),
             graphics_epoch: 0,
@@ -258,6 +269,8 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
 }
 
 struct RdpWorkerConfig {
+    shared_folder: Option<std::path::PathBuf>,
+    shared_folder_writable: bool,
     endpoint: RemoteDesktopEndpoint,
     transport_endpoint: Option<RemoteDesktopEndpoint>,
     socks_proxy: Option<Arc<oxideterm_remote_desktop::RemoteDesktopSocksProxy>>,
@@ -286,10 +299,99 @@ struct ClientRdpSession {
     join_handle: thread::JoinHandle<u64>,
 }
 
+#[derive(Default)]
+struct RdpLoopWaker {
+    ready: Mutex<bool>,
+    condvar: Condvar,
+}
+
+impl RdpLoopWaker {
+    fn wake(&self) {
+        if let Ok(mut ready) = self.ready.lock() {
+            *ready = true;
+            self.condvar.notify_one();
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut ready) = self.ready.lock() {
+            *ready = false;
+        }
+    }
+
+    fn wait(&self) {
+        let Ok(mut ready) = self.ready.lock() else {
+            return;
+        };
+        while !*ready {
+            let Ok(next) = self.condvar.wait(ready) else {
+                return;
+            };
+            ready = next;
+        }
+        *ready = false;
+    }
+}
+
+#[derive(Clone)]
+struct RdpWakeOnDrop(Arc<RdpLoopWaker>);
+
+impl Drop for RdpWakeOnDrop {
+    fn drop(&mut self) {
+        self.0.wake();
+    }
+}
+
+struct RdpRequestSender {
+    tx: mpsc::Sender<RemoteDesktopHelperRequest>,
+    // Declared last so `tx` disconnects before the session loop is woken.
+    wake_on_drop: RdpWakeOnDrop,
+}
+
+impl RdpRequestSender {
+    fn send(
+        &self,
+        request: RemoteDesktopHelperRequest,
+    ) -> Result<(), mpsc::SendError<RemoteDesktopHelperRequest>> {
+        self.tx.send(request)?;
+        self.wake_on_drop.0.wake();
+        Ok(())
+    }
+}
+
+struct RdpRequestReceiver {
+    rx: mpsc::Receiver<RemoteDesktopHelperRequest>,
+    waker: Arc<RdpLoopWaker>,
+}
+
+impl RdpRequestReceiver {
+    fn try_recv(&self) -> Result<RemoteDesktopHelperRequest, mpsc::TryRecvError> {
+        self.rx.try_recv()
+    }
+
+    fn waker(&self) -> Arc<RdpLoopWaker> {
+        self.waker.clone()
+    }
+}
+
+fn rdp_request_channel() -> (RdpRequestSender, RdpRequestReceiver) {
+    let (tx, rx) = mpsc::channel();
+    let waker = Arc::new(RdpLoopWaker::default());
+    (
+        RdpRequestSender {
+            tx,
+            wake_on_drop: RdpWakeOnDrop(waker.clone()),
+        },
+        RdpRequestReceiver { rx, waker },
+    )
+}
+
 #[derive(Clone)]
 struct ClientRdpOutputSender {
     control_tx: mpsc::Sender<ClientRdpOutput>,
     graphics_tx: ClientRdpGraphicsSender,
+    // Declared last so control/graphics senders disconnect before waking the loop.
+    wake_on_drop: RdpWakeOnDrop,
 }
 
 struct ClientRdpOutputReceiver {
@@ -301,6 +403,7 @@ struct ClientRdpGraphicsQueue {
     queue: Mutex<VecDeque<ClientRdpOutput>>,
     capacity: usize,
     receiver_alive: AtomicBool,
+    waker: Arc<RdpLoopWaker>,
 }
 
 #[derive(Clone)]
@@ -324,7 +427,13 @@ impl ClientRdpOutputSender {
     fn send_control(&self, output: ClientRdpOutput) -> Result<(), mpsc::SendError<()>> {
         self.control_tx
             .send(output)
-            .map_err(|_| mpsc::SendError(()))
+            .map_err(|_| mpsc::SendError(()))?;
+        self.wake_on_drop.0.wake();
+        Ok(())
+    }
+
+    fn check_graphics_capacity(&self, is_base_frame: bool) -> Result<(), mpsc::TrySendError<()>> {
+        self.graphics_tx.check_capacity(is_base_frame)
     }
 
     fn try_send_graphics(&self, output: ClientRdpOutput) -> Result<(), mpsc::TrySendError<()>> {
@@ -333,6 +442,22 @@ impl ClientRdpOutputSender {
 }
 
 impl ClientRdpGraphicsSender {
+    fn check_capacity(&self, is_base_frame: bool) -> Result<(), mpsc::TrySendError<()>> {
+        if !self.inner.receiver_alive.load(Ordering::Acquire) {
+            return Err(mpsc::TrySendError::Disconnected(()));
+        }
+        if is_base_frame {
+            return Ok(());
+        }
+        let Ok(queue) = self.inner.queue.lock() else {
+            return Err(mpsc::TrySendError::Disconnected(()));
+        };
+        if queue.len() >= self.inner.capacity {
+            return Err(mpsc::TrySendError::Full(()));
+        }
+        Ok(())
+    }
+
     fn try_send(&self, output: ClientRdpOutput) -> Result<(), mpsc::TrySendError<()>> {
         if !self.inner.receiver_alive.load(Ordering::Acquire) {
             return Err(mpsc::TrySendError::Disconnected(()));
@@ -345,12 +470,16 @@ impl ClientRdpGraphicsSender {
             // re-establishes the full UI backing buffer.
             queue.clear();
             queue.push_back(output);
+            drop(queue);
+            self.inner.waker.wake();
             return Ok(());
         }
         if queue.len() >= self.inner.capacity {
             return Err(mpsc::TrySendError::Full(()));
         }
         queue.push_back(output);
+        drop(queue);
+        self.inner.waker.wake();
         Ok(())
     }
 }
@@ -371,12 +500,21 @@ impl ClientRdpGraphicsReceiver {
     }
 }
 
+#[cfg(test)]
 fn client_rdp_output_channel(capacity: usize) -> (ClientRdpOutputSender, ClientRdpOutputReceiver) {
+    client_rdp_output_channel_with_waker(capacity, Arc::new(RdpLoopWaker::default()))
+}
+
+fn client_rdp_output_channel_with_waker(
+    capacity: usize,
+    waker: Arc<RdpLoopWaker>,
+) -> (ClientRdpOutputSender, ClientRdpOutputReceiver) {
     let (control_tx, control_rx) = mpsc::channel();
     let graphics = Arc::new(ClientRdpGraphicsQueue {
         queue: Mutex::new(VecDeque::new()),
         capacity,
         receiver_alive: AtomicBool::new(true),
+        waker: waker.clone(),
     });
     (
         ClientRdpOutputSender {
@@ -384,6 +522,7 @@ fn client_rdp_output_channel(capacity: usize) -> (ClientRdpOutputSender, ClientR
             graphics_tx: ClientRdpGraphicsSender {
                 inner: graphics.clone(),
             },
+            wake_on_drop: RdpWakeOnDrop(waker),
         },
         ClientRdpOutputReceiver {
             control_rx,
@@ -468,6 +607,8 @@ type UpgradedRdpFramed = ironrdp_tokio::TokioFramed<Box<dyn AsyncReadWrite + Unp
 
 #[derive(Clone, Debug)]
 struct ClientRdpConfig {
+    shared_folder: Option<std::path::PathBuf>,
+    shared_folder_writable: bool,
     destination: ClientRdpDestination,
     transport_destination: ClientRdpDestination,
     socks_proxy: Option<Arc<oxideterm_remote_desktop::RemoteDesktopSocksProxy>>,

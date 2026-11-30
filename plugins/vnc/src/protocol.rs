@@ -81,10 +81,7 @@ pub(super) fn send_event(
     writer: &SharedEventWriter,
     event: RemoteDesktopHelperEvent,
 ) -> Result<(), String> {
-    let mut writer = writer
-        .lock()
-        .map_err(|_| "VNC event writer lock is poisoned.".to_string())?;
-    write_event_line(&mut *writer, &event).map_err(|error| error.to_string())
+    writer.send(event)
 }
 
 pub(super) fn rect_byte_len(rect: RfbRect) -> Result<usize, String> {
@@ -102,15 +99,13 @@ pub(super) fn rect_byte_len(rect: RfbRect) -> Result<usize, String> {
 
 pub(super) fn read_rich_cursor(
     reader: &mut impl Read,
-    rect: RfbRect,
+    rect: RfbRect,depth:VncDepth,
 ) -> Result<VncServerEvent, String> {
     if rect.width == 0 || rect.height == 0 {
         return Ok(VncServerEvent::CursorHidden);
     }
 
-    let byte_len = rect_byte_len(rect)?;
-    let bytes = read_exact_vec(reader, byte_len)
-        .map_err(|error| format!("VNC cursor pixels read failed: {error}"))?;
+    let bytes=pixels::read(reader,rect,depth)?;
     let mask = read_exact_vec(reader, cursor_mask_len(rect)?)
         .map_err(|error| format!("VNC cursor mask read failed: {error}"))?;
 

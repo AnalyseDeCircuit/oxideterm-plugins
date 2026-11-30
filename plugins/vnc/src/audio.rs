@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn capability_confirmation_enables_audio_only_after_user_opt_in() {
-        let (writer, receiver) = std::sync::mpsc::sync_channel(4);
+        let (writer, receiver, _waker) = vnc_io_channel(4);
         let mut enabled = QemuAudioSession::new(true);
 
         assert!(enabled.confirm_server_support(&writer).unwrap());
@@ -254,7 +254,7 @@ mod tests {
         assert!(!enabled.confirm_server_support(&writer).unwrap());
         assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
 
-        let (writer, receiver) = std::sync::mpsc::sync_channel(4);
+        let (writer, receiver, _waker) = vnc_io_channel(4);
         let mut disabled = QemuAudioSession::new(false);
         assert!(disabled.confirm_server_support(&writer).unwrap());
         assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn shutdown_sends_disable_for_an_enabled_server_stream() {
-        let (writer, receiver) = std::sync::mpsc::sync_channel(2);
+        let (writer, receiver, _waker) = vnc_io_channel(2);
         let mut session = QemuAudioSession::new(true);
         session.server_supported = true;
         session.client_enabled = true;

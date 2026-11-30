@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::io::{Cursor, Read};
+use std::time::Instant;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use image::{ImageFormat, ImageReader, Limits};
@@ -480,6 +481,236 @@ pub(super) fn client_fence_response_message(fence: &VncServerFence) -> Option<Ve
     Some(message)
 }
 
+pub(super) fn client_fence_request_message(payload: &[u8]) -> Vec<u8> {
+    debug_assert!(payload.len() <= VNC_FENCE_MAX_PAYLOAD_BYTES);
+    let len = payload.len().min(VNC_FENCE_MAX_PAYLOAD_BYTES);
+    let mut message = Vec::with_capacity(9 + len);
+    message.push(VNC_CLIENT_FENCE_MESSAGE_TYPE);
+    message.extend_from_slice(&[0, 0, 0]);
+    push_be_u32(&mut message, VNC_FENCE_FLAG_REQUEST);
+    message.push(len as u8);
+    message.extend_from_slice(&payload[..len]);
+    message
+}
+
+const VNC_ADAPTIVE_PROBE_PREFIX: [u8; 4] = *b"OXTQ";
+const VNC_ADAPTIVE_PROBE_INTERVAL: Duration = Duration::from_secs(3);
+const VNC_ADAPTIVE_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
+const VNC_ADAPTIVE_UPGRADE_COOLDOWN: Duration = Duration::from_secs(8);
+const VNC_ADAPTIVE_MODERATE_RTT_MS: f64 = 180.0;
+const VNC_ADAPTIVE_SEVERE_RTT_MS: f64 = 350.0;
+const VNC_ADAPTIVE_RECOVER_TO_BASE_RTT_MS: f64 = 100.0;
+const VNC_ADAPTIVE_RECOVER_TO_MODERATE_RTT_MS: f64 = 220.0;
+const VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH: usize = 4;
+
+/// Dynamically adjusts VNC Tight quality/compression via `SetEncodings` using
+/// Fence RTT probes and local event-queue backpressure, bounded by the user's
+/// configured preferences as the upper ceiling.
+#[derive(Clone, Debug)]
+pub(super) struct VncAdaptiveQuality {
+    base: VncEncodingPreferences,
+    h264_available: bool,
+    tier: u8,
+    fence_supported: bool,
+    next_probe_id: u32,
+    in_flight_probe: Option<(u32, Instant)>,
+    last_probe_sent: Option<Instant>,
+    last_tier_change: Option<Instant>,
+    ewma_rtt_ms: Option<f64>,
+    consecutive_high: u8,
+    consecutive_low: u8,
+}
+
+impl VncAdaptiveQuality {
+    pub(super) fn new(base: VncEncodingPreferences, h264_available: bool) -> Self {
+        Self {
+            base,
+            h264_available,
+            tier: 0,
+            fence_supported: false,
+            next_probe_id: 1,
+            in_flight_probe: None,
+            last_probe_sent: None,
+            last_tier_change: None,
+            ewma_rtt_ms: None,
+            consecutive_high: 0,
+            consecutive_low: 0,
+        }
+    }
+
+    pub(super) fn current_preferences(&self) -> VncEncodingPreferences {
+        if self.base.depth != VncDepth::Full {
+            return self.base;
+        }
+        match self.tier {
+            0 => self.base,
+            1 => VncEncodingPreferences {
+                image_quality_level: self.base.image_quality_level.min(4),
+                compression_level: self.base.compression_level.max(7),
+                depth: self.base.depth,
+            },
+            _ => VncEncodingPreferences {
+                image_quality_level: self.base.image_quality_level.min(1),
+                compression_level: 9,
+                depth: self.base.depth,
+            },
+        }
+    }
+
+    pub(super) fn observe_server_event(
+        &mut self,
+        event: &VncServerEvent,
+        now: Instant,
+        queue_depth: usize,
+    ) -> (Option<VncEncodingPreferences>, Vec<Vec<u8>>) {
+        let mut messages = Vec::new();
+        let mut updated_prefs = None;
+        self.observe_event_recursive(event, now, &mut updated_prefs, &mut messages);
+
+        if self.base.depth != VncDepth::Full {
+            return (updated_prefs, messages);
+        }
+
+        // Handle local frame queue backpressure even if the server doesn't support Fence.
+        if queue_depth >= VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH
+            && let Some((prefs, msg)) = self.record_rtt_ms(VNC_ADAPTIVE_SEVERE_RTT_MS, now)
+        {
+            updated_prefs = Some(prefs);
+            messages.push(msg);
+        }
+
+        // Timeout an unanswered Fence probe as severe latency.
+        if let Some((_, sent_at)) = self.in_flight_probe
+            && now.saturating_duration_since(sent_at) >= VNC_ADAPTIVE_PROBE_TIMEOUT
+        {
+            self.in_flight_probe = None;
+            if let Some((prefs, msg)) = self.record_rtt_ms(VNC_ADAPTIVE_SEVERE_RTT_MS, now) {
+                updated_prefs = Some(prefs);
+                messages.push(msg);
+            }
+        }
+
+        // Send periodic Fence RTT probes only after the server has proven Fence support.
+        if self.fence_supported
+            && self.in_flight_probe.is_none()
+            && self.last_probe_sent.is_none_or(|last| {
+                now.saturating_duration_since(last) >= VNC_ADAPTIVE_PROBE_INTERVAL
+            })
+        {
+            let probe_id = self.next_probe_id;
+            self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
+            let mut payload = [0u8; 8];
+            payload[..4].copy_from_slice(&VNC_ADAPTIVE_PROBE_PREFIX);
+            payload[4..8].copy_from_slice(&probe_id.to_be_bytes());
+            self.in_flight_probe = Some((probe_id, now));
+            self.last_probe_sent = Some(now);
+            messages.push(client_fence_request_message(&payload));
+        }
+
+        (updated_prefs, messages)
+    }
+
+    fn observe_event_recursive(
+        &mut self,
+        event: &VncServerEvent,
+        now: Instant,
+        updated_prefs: &mut Option<VncEncodingPreferences>,
+        messages: &mut Vec<Vec<u8>>,
+    ) {
+        match event {
+            VncServerEvent::ServerFence(fence) => {
+                self.fence_supported = true;
+                if fence.flags & VNC_FENCE_FLAG_REQUEST == 0
+                    && fence.payload.len() == 8
+                    && fence.payload[..4] == VNC_ADAPTIVE_PROBE_PREFIX
+                {
+                    let token = u32::from_be_bytes([
+                        fence.payload[4],
+                        fence.payload[5],
+                        fence.payload[6],
+                        fence.payload[7],
+                    ]);
+                    if let Some((expected, sent_at)) = self.in_flight_probe
+                        && expected == token
+                    {
+                        self.in_flight_probe = None;
+                        let rtt_ms = now.saturating_duration_since(sent_at).as_secs_f64() * 1000.0;
+                        if let Some((prefs, msg)) = self.record_rtt_ms(rtt_ms, now) {
+                            *updated_prefs = Some(prefs);
+                            messages.push(msg);
+                        }
+                    }
+                }
+            }
+            VncServerEvent::Batch(events) => {
+                for item in events {
+                    self.observe_event_recursive(item, now, updated_prefs, messages);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn record_rtt_ms(
+        &mut self,
+        sample_ms: f64,
+        now: Instant,
+    ) -> Option<(VncEncodingPreferences, Vec<u8>)> {
+        let ewma = match self.ewma_rtt_ms {
+            Some(prev) => prev * 0.6 + sample_ms * 0.4,
+            None => sample_ms,
+        };
+        self.ewma_rtt_ms = Some(ewma);
+
+        let target_tier = if ewma >= VNC_ADAPTIVE_SEVERE_RTT_MS {
+            self.consecutive_high = self.consecutive_high.saturating_add(1);
+            self.consecutive_low = 0;
+            if self.consecutive_high >= 2 {
+                2
+            } else {
+                self.tier.max(1)
+            }
+        } else if ewma >= VNC_ADAPTIVE_MODERATE_RTT_MS {
+            self.consecutive_high = self.consecutive_high.saturating_add(1);
+            self.consecutive_low = 0;
+            if self.consecutive_high >= 2 {
+                self.tier.max(1)
+            } else {
+                self.tier
+            }
+        } else {
+            self.consecutive_high = 0;
+            self.consecutive_low = self.consecutive_low.saturating_add(1);
+            let cooldown_elapsed = self.last_tier_change.is_none_or(|last| {
+                now.saturating_duration_since(last) >= VNC_ADAPTIVE_UPGRADE_COOLDOWN
+            });
+            if cooldown_elapsed && self.consecutive_low >= 2 {
+                match self.tier {
+                    2 if ewma <= VNC_ADAPTIVE_RECOVER_TO_MODERATE_RTT_MS => 1,
+                    1 if ewma <= VNC_ADAPTIVE_RECOVER_TO_BASE_RTT_MS => 0,
+                    other => other,
+                }
+            } else {
+                self.tier
+            }
+        };
+
+        if target_tier == self.tier {
+            return None;
+        }
+        let previous = self.current_preferences();
+        self.tier = target_tier;
+        self.last_tier_change = Some(now);
+        self.consecutive_high = 0;
+        self.consecutive_low = 0;
+        let next = self.current_preferences();
+        if next == previous {
+            return None;
+        }
+        Some((next, set_encodings_message(next, self.h264_available)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct VncContinuousUpdatesState {
     supported: bool,
@@ -947,5 +1178,94 @@ mod tests {
             capabilities.continuous_updates,
             NegotiatedCapabilityStatus::Supported
         );
+    }
+
+    #[test]
+    fn adaptive_quality_probes_after_fence_degrades_on_high_rtt_and_recovers() {
+        use oxideterm_remote_desktop::{
+            RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
+        };
+        let base = VncEncodingPreferences::from_options(RemoteDesktopVncOptions {
+            image_quality: RemoteDesktopVncImageQuality::BestQuality,
+            compression: RemoteDesktopVncCompression::Low,
+            ..Default::default()
+        });
+        let mut adaptive = VncAdaptiveQuality::new(base, false);
+        let t0 = Instant::now();
+
+        // Before server proves Fence, no probe is sent.
+        let (prefs, msgs) = adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), t0, 0);
+        assert!(prefs.is_none());
+        assert!(msgs.is_empty());
+
+        // Server proves Fence -> first probe is emitted.
+        let (prefs, msgs) = adaptive.observe_server_event(
+            &VncServerEvent::ServerFence(VncServerFence {
+                flags: 0,
+                payload: Vec::new(),
+            }),
+            t0,
+            0,
+        );
+        assert!(prefs.is_none());
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0][0], VNC_CLIENT_FENCE_MESSAGE_TYPE);
+        let probe_payload = msgs[0][9..].to_vec();
+
+        // First high-RTT reply (250ms) warms EWMA without thrashing yet; second triggers Tier 1 downgrade.
+        let t1 = t0 + Duration::from_millis(250);
+        let (prefs, _) = adaptive.observe_server_event(
+            &VncServerEvent::ServerFence(VncServerFence {
+                flags: 0,
+                payload: probe_payload,
+            }),
+            t1,
+            0,
+        );
+        assert!(prefs.is_none());
+
+        let t2 = t1 + VNC_ADAPTIVE_PROBE_INTERVAL;
+        let (_, msgs) = adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), t2, 0);
+        let probe2 = msgs[0][9..].to_vec();
+        let t3 = t2 + Duration::from_millis(250);
+        let (prefs, msgs) = adaptive.observe_server_event(
+            &VncServerEvent::ServerFence(VncServerFence {
+                flags: 0,
+                payload: probe2,
+            }),
+            t3,
+            0,
+        );
+        let downgraded = prefs.expect("expected quality downgrade on sustained high RTT");
+        assert!(downgraded.image_quality_level < base.image_quality_level);
+        assert!(downgraded.compression_level > base.compression_level);
+        assert_eq!(msgs[0][0], 2); // SetEncodings
+
+        // After cooldown and sustained low RTT, recovers back to base preferences.
+        let mut now = t3 + VNC_ADAPTIVE_UPGRADE_COOLDOWN;
+        let mut recovered = None;
+        for _ in 0..6 {
+            let (_, probe_msgs) = adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), now, 0);
+            let token = probe_msgs
+                .iter()
+                .find(|m| m[0] == VNC_CLIENT_FENCE_MESSAGE_TYPE)
+                .expect("expected Fence probe")[9..]
+                .to_vec();
+            now += Duration::from_millis(20);
+            let (prefs, _) = adaptive.observe_server_event(
+                &VncServerEvent::ServerFence(VncServerFence {
+                    flags: 0,
+                    payload: token,
+                }),
+                now,
+                0,
+            );
+            if prefs.is_some() {
+                recovered = prefs;
+                break;
+            }
+            now += VNC_ADAPTIVE_PROBE_INTERVAL;
+        }
+        assert_eq!(recovered, Some(base));
     }
 }

@@ -312,6 +312,7 @@ fn zrle_tile_encodings_decode_to_explicit_pixels() {
                 width,
                 height: 1,
             },
+            0,
         )
         .unwrap();
         assert_eq!(bytes, expected, "{scenario}");
@@ -337,6 +338,7 @@ fn zrle_rectangle_decodes_length_prefixed_zlib_payload() {
             height: 1,
         },
         &mut decode_state,
+        0,
     )
     .unwrap();
 
@@ -1106,7 +1108,7 @@ fn led_state_drives_only_changed_remote_lock_keys() {
 #[test]
 fn lock_key_sync_waits_for_the_first_server_led_state() {
     let state = VncSessionSharedState::new(800, 600);
-    let (writer, receiver) = std::sync::mpsc::sync_channel(8);
+    let (writer, receiver, _waker) = vnc_io_channel(8);
     let target = RemoteDesktopLockKeys {
         scroll_lock: false,
         num_lock: true,

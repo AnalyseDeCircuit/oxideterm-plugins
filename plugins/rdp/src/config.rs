@@ -53,8 +53,8 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         client_build: RDP_CLIENT_BUILD,
         client_name: RDP_CLIENT_NAME.to_string(),
         client_dir: "C:\\Windows\\System32\\mstscax.dll".to_string(),
-        alternate_shell: String::new(),
-        work_dir: String::new(),
+        alternate_shell: config.session_options.rdp.alternate_shell.clone(),
+        work_dir: config.session_options.rdp.work_dir.clone(),
         platform: current_platform_type(),
         hardware_id: None,
         license_cache: None,
@@ -78,12 +78,14 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         .map(|endpoint| ClientRdpDestination::from_parts(&endpoint.host, endpoint.port))
         .unwrap_or_else(|| destination.clone());
     Ok(ClientRdpConfig {
+        shared_folder: config.shared_folder.clone(),
+        shared_folder_writable: config.shared_folder_writable,
         destination,
         transport_destination,
         socks_proxy: config.socks_proxy.clone(),
         connector,
         graphics_epoch: config.graphics_epoch,
-        session_options: config.session_options,
+        session_options: config.session_options.clone(),
         monitor_layout: config.monitor_layout.clone(),
     })
 }

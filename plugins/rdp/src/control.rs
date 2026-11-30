@@ -168,8 +168,15 @@ pub(super) fn forward_client_rdp_request(
         | RemoteDesktopHelperRequest::ClipboardData { .. }
         | RemoteDesktopHelperRequest::ClipboardFiles { .. }
         | RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+        | RemoteDesktopHelperRequest::VncUploadLocalFiles { .. }
         | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
         | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
+        | RemoteDesktopHelperRequest::SpiceMountIso { .. }
+        | RemoteDesktopHelperRequest::SpiceEjectIso
+        | RemoteDesktopHelperRequest::SpiceSetUsbDeviceRedirected { .. }
+        | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
+        | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
+        | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
         | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }
         | RemoteDesktopHelperRequest::ReleaseAllInputs => {}
     }

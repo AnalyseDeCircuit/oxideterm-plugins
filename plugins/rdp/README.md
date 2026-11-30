@@ -17,6 +17,10 @@
 
 从仓库根目录使用 Rust 1.97.0 运行 node scripts/build-remote-desktop.mjs rdp，然后运行 node scripts/verify-remote-desktop.mjs rdp。
 
-共享通信模型固定到主仓库提交 570c541393ad7c7f01e85ba3441c9dab29ac3556。现有通信格式不变，清单声明协议版本 1；修改共享模型时需重新验证宿主兼容范围。
+编辑 RDP 连接时可以填写域、启动程序和工作目录，或从 `.rdp` 文件导入这些设置。导出文件不含登录密码。启用 Kerberos 协商时仍需提供域账号凭据。安装 OpenH264 的连接可协商 AVC444。
+
+打开 RDP 连接表单的功能设置，可为本次连接选择一个只读文件夹。远端通过 `\\tsclient\Shared` 读取它；保存、导出或重新打开配置不会自动共享本机文件夹。启用「共享本机默认打印机」后，macOS 和 Linux 通过 CUPS `lp` 打印；Windows 使用本机默认队列，远端需要装有匹配的打印驱动。
+
+本地开发版使用相邻 `OxideTerm` 工作区的共享协议，配套宿主与插件一起使用。
 
 许可证：GPL-3.0-only。

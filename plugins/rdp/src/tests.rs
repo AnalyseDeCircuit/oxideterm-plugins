@@ -315,9 +315,10 @@ fn cursor_position_can_drop_under_backpressure_but_shape_is_preserved() {
 #[test]
 fn client_loop_prioritizes_queued_close_over_pending_output_error() {
     let writer = SharedEventWriter::inert_for_tests();
-    let (request_tx, request_rx) = mpsc::channel();
+    let (request_tx, request_rx) = rdp_request_channel();
     let (input_tx, _input_rx) = tokio_mpsc::unbounded_channel();
-    let (output_tx, output_rx) = client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
+    let (output_tx, output_rx) =
+        client_rdp_output_channel_with_waker(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY, request_rx.waker());
     output_tx
         .send_control(ClientRdpOutput::ConnectionFailure(
             connector::ConnectorError::new(
@@ -330,6 +331,8 @@ fn client_loop_prioritizes_queued_close_over_pending_output_error() {
     let mut config = RdpWorkerConfig {
         endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
         transport_endpoint: None,
+        shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy: None,
         size: RemoteDesktopSize {
             width: 1280,
@@ -578,6 +581,8 @@ fn client_config_advertises_modern_capabilities_without_credentials() {
     let mut config = RdpWorkerConfig {
         endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
         transport_endpoint: Some(RemoteDesktopEndpoint::new("127.0.0.1", 43891)),
+        shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy: None,
         size: RemoteDesktopSize {
             width: 1280,
@@ -590,8 +595,12 @@ fn client_config_advertises_modern_capabilities_without_credentials() {
         monitor_layout: RemoteDesktopMonitorLayout::default(),
     };
 
+    config.session_options.rdp.alternate_shell = "notepad.exe".into();
+    config.session_options.rdp.work_dir = r"C:\Shared".into();
     let client_config = build_client_rdp_config(&config).unwrap();
 
+    assert_eq!(client_config.connector.alternate_shell, "notepad.exe");
+    assert_eq!(client_config.connector.work_dir, r"C:\Shared");
     assert_eq!(client_config.destination.host(), "example.test");
     assert_eq!(client_config.destination.port(), 3389);
     assert_eq!(client_config.transport_destination.host(), "127.0.0.1");
@@ -686,9 +695,12 @@ fn client_loop_forwards_display_changes_without_reconnecting() {
         ),
     ] {
         let writer = SharedEventWriter::inert_for_tests();
-        let (request_tx, request_rx) = mpsc::channel();
+        let (request_tx, request_rx) = rdp_request_channel();
         let (input_tx, mut input_rx) = tokio_mpsc::unbounded_channel();
-        let (output_tx, output_rx) = client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
+        let (output_tx, output_rx) = client_rdp_output_channel_with_waker(
+            RDP_CLIENT_OUTPUT_QUEUE_CAPACITY,
+            request_rx.waker(),
+        );
         let layout = RemoteDesktopMonitorLayout {
             monitors: vec![oxideterm_remote_desktop::RemoteDesktopMonitor {
                 stable_id: "primary".into(),
@@ -707,6 +719,8 @@ fn client_loop_forwards_display_changes_without_reconnecting() {
         let mut config = RdpWorkerConfig {
             endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
             transport_endpoint: None,
+            shared_folder: None,
+        shared_folder_writable: false,
             socks_proxy: None,
             size: RemoteDesktopSize {
                 width: 3840,
@@ -1131,6 +1145,8 @@ fn proxy_client_config(port: u16) -> ClientRdpConfig {
     build_client_rdp_config(&RdpWorkerConfig {
         endpoint: RemoteDesktopEndpoint::new("desktop.test", 3390),
         transport_endpoint: None,
+        shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy: Some(std::sync::Arc::new(
             oxideterm_remote_desktop::RemoteDesktopSocksProxy {
                 host: "127.0.0.1".into(),

@@ -9,9 +9,14 @@ use super::VNC_ENCODING_EXTENDED_CLIPBOARD;
 
 pub(super) const VNC_ENCODING_RAW: i32 = 0;
 pub(super) const VNC_ENCODING_COPY_RECT: i32 = 1;
+pub(super) const VNC_ENCODING_RRE: i32 = 2;
+pub(super) const VNC_ENCODING_CORRE: i32 = 4;
 pub(super) const VNC_ENCODING_HEXTILE: i32 = 5;
+pub(super) const VNC_ENCODING_ZLIB: i32 = 6;
 pub(super) const VNC_ENCODING_TIGHT: i32 = 7;
+pub(super) const VNC_ENCODING_ULTRA: i32 = 9;
 pub(super) const VNC_ENCODING_ZRLE: i32 = 16;
+pub(super) const VNC_ENCODING_ZYWRLE: i32 = 17;
 pub(super) const VNC_ENCODING_OPEN_H264: i32 = 50;
 
 pub(super) const VNC_ENCODING_DESKTOP_SIZE: i32 = -223;
@@ -42,9 +47,17 @@ const VNC_HIGH_COMPRESSION_LEVEL: u8 = 9;
 pub(super) struct VncEncodingPreferences {
     pub(super) image_quality_level: u8,
     pub(super) compression_level: u8,
+    pub(super) depth: super::VncDepth,
 }
 
 impl VncEncodingPreferences {
+    pub(super) fn wavelet_levels(self) -> u8 {
+        if self.depth == super::VncDepth::Full {
+            3 - self.image_quality_level / 3
+        } else {
+            0
+        }
+    }
     pub(super) fn from_options(options: RemoteDesktopVncOptions) -> Self {
         let image_quality_level = match options.image_quality {
             RemoteDesktopVncImageQuality::Performance => VNC_LOW_IMAGE_QUALITY_LEVEL,
@@ -59,6 +72,7 @@ impl VncEncodingPreferences {
         Self {
             image_quality_level,
             compression_level,
+            depth: options.depth,
         }
     }
 }
@@ -84,6 +98,10 @@ pub(super) fn advertised_vnc_encodings(
         VNC_ENCODING_TIGHT,
         VNC_ENCODING_ZRLE,
         VNC_ENCODING_HEXTILE,
+        VNC_ENCODING_ZLIB,
+        VNC_ENCODING_ULTRA,
+        VNC_ENCODING_CORRE,
+        VNC_ENCODING_RRE,
         VNC_ENCODING_RAW,
         quality_level_encoding(preferences.image_quality_level),
         compression_level_encoding(preferences.compression_level),
@@ -101,6 +119,24 @@ pub(super) fn advertised_vnc_encodings(
         VNC_ENCODING_CURSOR,
         VNC_ENCODING_X_CURSOR,
     ]);
+    if preferences.depth != super::VncDepth::Full {
+        encodings.retain(|id| {
+            !matches!(
+                *id,
+                VNC_ENCODING_TIGHT
+                    | VNC_ENCODING_ZRLE
+                    | VNC_ENCODING_HEXTILE
+                    | VNC_ENCODING_OPEN_H264
+            )
+        });
+    }
+    if preferences.wavelet_levels() != 0 {
+        let zrle = encodings
+            .iter()
+            .position(|id| *id == VNC_ENCODING_ZRLE)
+            .unwrap();
+        encodings.insert(zrle + 1, VNC_ENCODING_ZYWRLE);
+    }
     encodings
 }
 

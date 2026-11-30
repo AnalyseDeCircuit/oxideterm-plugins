@@ -247,6 +247,8 @@ mod tests {
         let config = build_client_rdp_config(&RdpWorkerConfig {
             endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
             transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
             socks_proxy: None,
             size: RemoteDesktopSize {
                 width: 320,

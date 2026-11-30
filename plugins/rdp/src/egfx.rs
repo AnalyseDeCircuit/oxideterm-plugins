@@ -31,6 +31,8 @@ use oxideterm_remote_desktop::{
 
 use super::*;
 
+mod avc444;
+
 const EGFX_BYTES_PER_PIXEL: usize = 4;
 const EGFX_PROGRESSIVE_TILE_EDGE: u16 = 64;
 const EGFX_MAX_SURFACE_DIMENSION: u16 = 16_384;
@@ -167,9 +169,9 @@ impl GraphicsPipelineHandler for OxideTermGraphicsPipelineHandler {
     fn capabilities(&self) -> Vec<CapabilitySet> {
         let mut capabilities = Vec::with_capacity(2);
         if self.h264_available {
-            // V8.1 is the newest capability set whose complete AVC surface is
-            // implemented by the pinned IronRDP client. V10.x would also
-            // advertise AVC444, which is intentionally unsupported here.
+            let flags = ironrdp_egfx::pdu::CapabilitiesV10Flags::SMALL_CACHE;
+            capabilities.push(CapabilitySet::V10_2 { flags });
+            capabilities.push(CapabilitySet::V10 { flags });
             capabilities.push(CapabilitySet::V8_1 {
                 flags: CapabilitiesV81Flags::AVC420_ENABLED | CapabilitiesV81Flags::SMALL_CACHE,
             });
@@ -247,6 +249,9 @@ impl GraphicsPipelineHandler for OxideTermGraphicsPipelineHandler {
     fn on_unhandled_pdu(&mut self, pdu: &GfxPdu) {
         if let GfxPdu::WireToSurface1(update) = pdu {
             self.update_renderer(|renderer| {
+                if matches!(update.codec_id, Codec1Type::Avc444 | Codec1Type::Avc444v2) {
+                    return renderer.apply_avc444(update);
+                }
                 if update.codec_id != Codec1Type::ClearCodec {
                     return Err(format!(
                         "RDP Graphics Pipeline sent unsupported codec {:?}.",
@@ -311,6 +316,7 @@ impl EgfxRenderer {
     fn confirm_capabilities(&self, capabilities: &CapabilitySet) -> Result<(), String> {
         match capabilities {
             CapabilitySet::V8 { .. } => Ok(()),
+            CapabilitySet::V10 { .. } | CapabilitySet::V10_2 { .. } => Ok(()),
             CapabilitySet::V8_1 { flags }
                 if flags.contains(CapabilitiesV81Flags::AVC420_ENABLED) =>
             {
@@ -378,7 +384,7 @@ impl EgfxRenderer {
         let replaced_len = self
             .surfaces
             .get(&surface_id)
-            .map_or(0, |existing| existing.pixels.len());
+            .map_or(0, EgfxSurface::storage_bytes);
         let next_total = self
             .allocated_surface_bytes
             .saturating_sub(replaced_len)
@@ -396,6 +402,7 @@ impl EgfxRenderer {
             EgfxSurface {
                 width,
                 height,
+                avc444: None,
                 pixels: opaque_black_pixels(byte_len),
                 output_origin: None,
             },
@@ -409,7 +416,7 @@ impl EgfxRenderer {
         })?;
         self.allocated_surface_bytes = self
             .allocated_surface_bytes
-            .saturating_sub(surface.pixels.len());
+            .saturating_sub(surface.storage_bytes());
         Ok(())
     }
 
@@ -736,6 +743,19 @@ impl EgfxRenderer {
             return self.publish_base_frame(true);
         }
 
+        match self.output_tx.check_graphics_capacity(false) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                // Skip copying dirty regions when the graphics bridge is already
+                // saturated; recover on the next EndFrame with a base frame.
+                self.needs_base_frame = true;
+                return Ok(());
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("RDP Graphics Pipeline output channel closed.".to_string());
+            }
+        }
+
         self.next_trace_id = self.next_trace_id.saturating_add(1).max(1);
         let desktop_width = u16::try_from(size.width)
             .map_err(|_| "RDP Graphics Pipeline desktop width overflowed.")?;
@@ -785,6 +805,12 @@ impl EgfxRenderer {
         let size = self
             .desktop_size
             .ok_or_else(|| "RDP Graphics Pipeline has no desktop surface.".to_string())?;
+        if let Err(mpsc::TrySendError::Disconnected(_)) =
+            self.output_tx.check_graphics_capacity(true)
+        {
+            return Err("RDP Graphics Pipeline output channel closed.".to_string());
+        }
+
         self.next_trace_id = self.next_trace_id.saturating_add(1).max(1);
         let event = RemoteDesktopHelperEvent::Frame {
             frame: RemoteDesktopFrame::new(
@@ -852,10 +878,21 @@ fn progressive_bitmap_with_default_context(bitmap_data: &[u8]) -> Result<Vec<u8>
 }
 
 struct EgfxSurface {
+    avc444: Option<avc444::SurfaceDecoder>,
     width: u16,
     height: u16,
     pixels: Vec<u8>,
     output_origin: Option<(u32, u32)>,
+}
+
+impl EgfxSurface {
+    fn storage_bytes(&self) -> usize {
+        self.pixels.len()
+            + self
+                .avc444
+                .as_ref()
+                .map_or(0, |decoder| decoder.storage_bytes())
+    }
 }
 
 #[derive(Clone)]
@@ -1072,6 +1109,12 @@ mod tests {
             (
                 true,
                 vec![
+                    CapabilitySet::V10_2 {
+                        flags: ironrdp_egfx::pdu::CapabilitiesV10Flags::SMALL_CACHE,
+                    },
+                    CapabilitySet::V10 {
+                        flags: ironrdp_egfx::pdu::CapabilitiesV10Flags::SMALL_CACHE,
+                    },
                     CapabilitySet::V8_1 {
                         flags: CapabilitiesV81Flags::AVC420_ENABLED
                             | CapabilitiesV81Flags::SMALL_CACHE,

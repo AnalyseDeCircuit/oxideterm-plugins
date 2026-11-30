@@ -17,6 +17,10 @@ Requires OxideTerm >2.2.1. Native x64 and ARM64 packages for macOS, Linux and Wi
 
 From the repository root with Rust 1.97.0, run node scripts/build-remote-desktop.mjs rdp followed by node scripts/verify-remote-desktop.mjs rdp.
 
-Shared models are pinned to host commit 570c541393ad7c7f01e85ba3441c9dab29ac3556. The existing wire format is unchanged; manifests declare protocol version 1. Shared model updates require host compatibility verification.
+The connection form accepts a domain, start program and working directory, including via `.rdp` import. Exported files omit the login password. Kerberos negotiation still uses the supplied domain credentials. When OpenH264 is installed, the client can negotiate AVC444.
+
+In the RDP connection form, choose a read-only folder to expose as `\\tsclient\Shared` for this connection. Saving, exporting or reopening the profile does not share the folder. Enable **Share the default printer** to send print jobs to the local queue. macOS and Linux use CUPS `lp`; Windows uses the default spooler queue and requires a matching printer driver on the remote server.
+
+For local development, place the `OxideTerm` checkout next to this repository and use the matching host and helper.
 
 License: GPL-3.0-only.

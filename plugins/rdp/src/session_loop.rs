@@ -13,7 +13,7 @@ pub(super) fn response_frame_output(frame: Vec<u8>) -> SessionResult<Vec<ActiveS
 
 pub(super) fn run_client_rdp_loop(
     writer: &SharedEventWriter,
-    request_rx: &mpsc::Receiver<RemoteDesktopHelperRequest>,
+    request_rx: &RdpRequestReceiver,
     input_tx: &tokio_mpsc::UnboundedSender<RdpInputEvent>,
     output_rx: ClientRdpOutputReceiver,
     config: &mut RdpWorkerConfig,
@@ -21,7 +21,11 @@ pub(super) fn run_client_rdp_loop(
 ) -> Result<ClientRdpSessionExit, String> {
     let mut input_database = RdpInputDatabase::new();
     let mut keyboard_mapper = RdpKeyboardInputMapper::default();
+    let waker = request_rx.waker();
     loop {
+        // Clear the wake flag before draining channels so any request, output,
+        // or disconnect published during this turn is guaranteed to wake wait().
+        waker.clear();
         let mut handled_requests = false;
         let mut reconnect_requested = false;
         let mut coalesced_requests = Vec::new();
@@ -66,7 +70,7 @@ pub(super) fn run_client_rdp_loop(
         }
 
         if output_drain.drained < RDP_CLIENT_OUTPUT_DRAIN_LIMIT && !handled_requests {
-            thread::sleep(RDP_CLIENT_LOOP_POLL_INTERVAL);
+            waker.wait();
         }
     }
 }

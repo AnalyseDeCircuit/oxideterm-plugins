@@ -8,9 +8,11 @@ use std::{
 use oxideterm_remote_desktop::REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS;
 use oxideterm_remote_desktop::{RemoteDesktopHelperEvent, write_event_line};
 
+const RDP_STDOUT_BUFFER_CAPACITY: usize = 64 * 1024;
+
 #[derive(Clone)]
 pub(crate) struct SharedEventWriter {
-    stdout: Arc<Mutex<io::Stdout>>,
+    stdout: Arc<Mutex<io::BufWriter<io::Stdout>>>,
     queue: Arc<(Mutex<EventWriterQueue>, Condvar)>,
 }
 
@@ -22,7 +24,10 @@ struct EventWriterQueue {
 impl SharedEventWriter {
     pub(crate) fn stdio() -> Self {
         let writer = Self {
-            stdout: Arc::new(Mutex::new(io::stdout())),
+            stdout: Arc::new(Mutex::new(io::BufWriter::with_capacity(
+                RDP_STDOUT_BUFFER_CAPACITY,
+                io::stdout(),
+            ))),
             queue: Arc::new((Mutex::new(EventWriterQueue::default()), Condvar::new())),
         };
         writer.start_stdout_thread();
@@ -32,7 +37,10 @@ impl SharedEventWriter {
     #[cfg(test)]
     pub(crate) fn inert_for_tests() -> Self {
         Self {
-            stdout: Arc::new(Mutex::new(io::stdout())),
+            stdout: Arc::new(Mutex::new(io::BufWriter::with_capacity(
+                RDP_STDOUT_BUFFER_CAPACITY,
+                io::stdout(),
+            ))),
             queue: Arc::new((Mutex::new(EventWriterQueue::default()), Condvar::new())),
         }
     }

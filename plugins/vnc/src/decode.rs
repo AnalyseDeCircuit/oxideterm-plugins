@@ -8,7 +8,10 @@ const MAX_VNC_UPDATE_DECODED_BYTES: usize = MAX_VNC_FRAME_BYTES;
 const VNC_ZRLE_OUTPUT_GROWTH_BYTES: usize = 64 * 1024;
 
 pub(super) struct VncDecodeState {
+    pub(super) depth: VncDepth,
+    pub(super) wavelet_levels: u8,
     zrle_decompressor: Decompress,
+    zlib_decompressor: Decompress,
     tight: VncTightState,
     h264: Option<VncH264State>,
 }
@@ -50,9 +53,14 @@ fn is_vnc_pixel_encoding(encoding: i32) -> bool {
         encoding,
         VNC_ENCODING_RAW
             | VNC_ENCODING_COPY_RECT
+            | VNC_ENCODING_RRE
+            | VNC_ENCODING_CORRE
+            | VNC_ENCODING_ZLIB
+            | VNC_ENCODING_ULTRA
             | VNC_ENCODING_HEXTILE
             | VNC_ENCODING_TIGHT
             | VNC_ENCODING_ZRLE
+            | VNC_ENCODING_ZYWRLE
             | VNC_ENCODING_OPEN_H264
             | VNC_ENCODING_CURSOR
             | VNC_ENCODING_X_CURSOR
@@ -131,6 +139,50 @@ mod budget_tests {
     }
 
     #[test]
+    fn zlib_rectangles_share_a_stream_across_framebuffer_updates() {
+        use flate2::{Compress, Compression, FlushCompress};
+        let mut enc = Compress::new(Compression::default(), true);
+        let mut state = VncDecodeState::default();
+        for color in [[1u8, 2, 3, 0], [0, 1, 2, 0]] {
+            let mut compressed = Vec::with_capacity(64);
+            enc.compress_vec(&color, &mut compressed, FlushCompress::Sync)
+                .unwrap();
+            let mut wire = vec![0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 6];
+            wire.extend_from_slice(&(compressed.len() as u32).to_be_bytes());
+            wire.extend(compressed);
+            let VncServerEvent::Batch(events) =
+                read_framebuffer_update(&mut wire.as_slice(), &mut state).unwrap()
+            else {
+                panic!("expected framebuffer update");
+            };
+            assert!(matches!(events.as_slice(),[VncServerEvent::RawImage(_,p)] if p==&color));
+        }
+    }
+    #[test]
+    fn rre_and_corre_paint_relative_to_the_parent_and_reject_overflow() {
+        let rect = RfbRect {
+            x: 12,
+            y: 30,
+            width: 3,
+            height: 1,
+        };
+        for compact in [false, true] {
+            let mut wire = vec![0, 0, 0, 1, 1, 2, 3, 0, 4, 5, 6, 0];
+            let coords = if compact {
+                vec![1, 0, 2, 1]
+            } else {
+                vec![0, 1, 0, 0, 0, 2, 0, 1]
+            };
+            wire.extend(coords);
+            assert_eq!(
+                read_rre_rect(&mut wire.as_slice(), rect, compact, VncDepth::Full).unwrap(),
+                [1, 2, 3, 0, 4, 5, 6, 0, 4, 5, 6, 0]
+            );
+            *wire.last_mut().unwrap() = 2;
+            assert!(read_rre_rect(&mut wire.as_slice(), rect, compact, VncDepth::Full).is_err());
+        }
+    }
+    #[test]
     fn unknown_wire_count_without_last_rect_is_bounded() {
         let mut wire = vec![0];
         push_be_u16(&mut wire, u16::MAX);
@@ -158,7 +210,10 @@ impl VncDecodeState {
         Self {
             // ZRLE uses one zlib stream object for the lifetime of the RFB
             // connection, so keep the inflater in reader state.
+            depth: VncDepth::Full,
+            wavelet_levels: 0,
             zrle_decompressor: Decompress::new(true),
+            zlib_decompressor: Decompress::new(true),
             tight: VncTightState::default(),
             h264,
         }
@@ -357,11 +412,21 @@ pub(super) fn read_framebuffer_update(
         };
         let encoding = be_i32(&header[8..12]);
         budget.consume(encoding, rect)?;
+        if decode_state.depth != VncDepth::Full
+            && matches!(
+                encoding,
+                VNC_ENCODING_HEXTILE
+                    | VNC_ENCODING_TIGHT
+                    | VNC_ENCODING_ZRLE
+                    | VNC_ENCODING_ZYWRLE
+                    | VNC_ENCODING_OPEN_H264
+            )
+        {
+            return Err("Unadvertised encoding for reduced VNC color depth.".into());
+        }
         match encoding {
             VNC_ENCODING_RAW => {
-                let byte_len = rect_byte_len(rect)?;
-                let data = read_exact_vec(reader, byte_len)
-                    .map_err(|error| format!("VNC raw rectangle read failed: {error}"))?;
+                let data = pixels::read(reader, rect, decode_state.depth)?;
                 events.push(VncServerEvent::RawImage(rect, data));
             }
             VNC_ENCODING_COPY_RECT => {
@@ -372,6 +437,55 @@ pub(super) fn read_framebuffer_update(
                     src_x: be_u16(&source[0..2]),
                     src_y: be_u16(&source[2..4]),
                 });
+            }
+            VNC_ENCODING_RRE | VNC_ENCODING_CORRE => {
+                let data = read_rre_rect(
+                    reader,
+                    rect,
+                    encoding == VNC_ENCODING_CORRE,
+                    decode_state.depth,
+                )?;
+                events.push(VncServerEvent::RawImage(rect, data));
+            }
+            VNC_ENCODING_ZLIB => {
+                let n = read_be_u32(reader).map_err(|e| e.to_string())? as usize;
+                if n > MAX_VNC_FRAME_BYTES {
+                    return Err("VNC Zlib payload exceeds the frame limit.".into());
+                }
+                let compressed = read_exact_vec(reader, n).map_err(|e| e.to_string())?;
+                let expected = pixels::wire_len(rect, decode_state.depth)?;
+                let data = inflate_zrle_payload(
+                    &mut decode_state.zlib_decompressor,
+                    &compressed,
+                    expected,
+                )?;
+                if data.len() != expected {
+                    return Err("Incorrect VNC Zlib pixel count.".into());
+                }
+                events.push(VncServerEvent::RawImage(
+                    rect,
+                    pixels::expand(data, decode_state.depth),
+                ));
+            }
+            VNC_ENCODING_ULTRA => {
+                let length = read_be_u32(reader).map_err(|e| e.to_string())? as usize;
+                if length == 0 {
+                    continue;
+                }
+                if length > MAX_VNC_FRAME_BYTES {
+                    return Err("VNC Ultra payload exceeds the frame limit.".into());
+                }
+                let compressed = read_exact_vec(reader, length).map_err(|e| e.to_string())?;
+                let mut data = vec![0; pixels::wire_len(rect, decode_state.depth)?];
+                let written = lzokay::decompress::decompress(&compressed, &mut data)
+                    .map_err(|_| "Invalid VNC Ultra LZO payload.".to_string())?;
+                if written != data.len() {
+                    return Err("Incorrect VNC Ultra pixel count.".into());
+                }
+                events.push(VncServerEvent::RawImage(
+                    rect,
+                    pixels::expand(data, decode_state.depth),
+                ));
             }
             VNC_ENCODING_HEXTILE => {
                 events.push(VncServerEvent::RawImage(
@@ -391,10 +505,18 @@ pub(super) fn read_framebuffer_update(
                 }
                 events.push(VncServerEvent::RawImage(rect, tight.bgra));
             }
-            VNC_ENCODING_ZRLE => {
+            VNC_ENCODING_ZRLE | VNC_ENCODING_ZYWRLE => {
+                let levels = if encoding == VNC_ENCODING_ZYWRLE {
+                    if decode_state.wavelet_levels == 0 {
+                        return Err("Server selected an unadvertised VNC wavelet encoding.".into());
+                    }
+                    decode_state.wavelet_levels
+                } else {
+                    0
+                };
                 events.push(VncServerEvent::RawImage(
                     rect,
-                    read_zrle_rect(reader, rect, decode_state)?,
+                    read_zrle_rect(reader, rect, decode_state, levels)?,
                 ));
             }
             VNC_ENCODING_OPEN_H264 => {
@@ -421,7 +543,7 @@ pub(super) fn read_framebuffer_update(
                 ));
             }
             VNC_ENCODING_CURSOR => {
-                events.push(read_rich_cursor(reader, rect)?);
+                events.push(read_rich_cursor(reader, rect, decode_state.depth)?);
             }
             VNC_ENCODING_X_CURSOR => {
                 events.push(read_x_cursor(reader, rect)?);
@@ -498,6 +620,60 @@ pub(super) fn skip_color_map_entries(reader: &mut impl Read) -> Result<(), Strin
 pub(super) struct HextileState {
     background: Option<[u8; 4]>,
     foreground: Option<[u8; 4]>,
+}
+
+fn read_rre_rect(
+    reader: &mut impl Read,
+    rect: RfbRect,
+    compact: bool,
+    depth: VncDepth,
+) -> Result<Vec<u8>, String> {
+    let count = read_be_u32(reader).map_err(|e| e.to_string())? as usize;
+    let len = rect_byte_len(rect)?;
+    if count > MAX_VNC_FRAME_BYTES / 12 {
+        return Err("Too many VNC RRE subrectangles.".into());
+    }
+    let background = pixels::read_one(reader, depth)?;
+    let mut pixels = background.repeat(len / 4);
+    let mut remaining = MAX_VNC_FRAME_BYTES / 4;
+    for _ in 0..count {
+        let color = pixels::read_one(reader, depth)?;
+        let [x, y, width, height] = if compact {
+            read_exact_array::<4, _>(reader)
+                .map_err(|e| e.to_string())?
+                .map(u16::from)
+        } else {
+            let bytes = read_exact_array::<8, _>(reader).map_err(|e| e.to_string())?;
+            [
+                be_u16(&bytes[0..2]),
+                be_u16(&bytes[2..4]),
+                be_u16(&bytes[4..6]),
+                be_u16(&bytes[6..8]),
+            ]
+        };
+        if width == 0
+            || height == 0
+            || u32::from(x) + u32::from(width) > u32::from(rect.width)
+            || u32::from(y) + u32::from(height) > u32::from(rect.height)
+        {
+            return Err("VNC RRE subrectangle lies outside the rectangle.".into());
+        }
+        remaining = remaining
+            .checked_sub(usize::from(width) * usize::from(height))
+            .ok_or("VNC RRE paint budget exceeded")?;
+        fill_hextile_area(
+            &mut pixels,
+            rect.width,
+            RfbRect {
+                x,
+                y,
+                width,
+                height,
+            },
+            color,
+        )?;
+    }
+    Ok(pixels)
 }
 
 pub(super) fn read_hextile_rect(reader: &mut impl Read, rect: RfbRect) -> Result<Vec<u8>, String> {
@@ -663,6 +839,7 @@ pub(super) fn read_zrle_rect(
     reader: &mut impl Read,
     rect: RfbRect,
     decode_state: &mut VncDecodeState,
+    levels: u8,
 ) -> Result<Vec<u8>, String> {
     let compressed_len = read_be_u32(reader)
         .map_err(|error| format!("VNC ZRLE length read failed: {error}"))?
@@ -677,7 +854,7 @@ pub(super) fn read_zrle_rect(
         &compressed,
         zrle_uncompressed_limit(rect)?,
     )?;
-    decode_trle_rect(&decompressed, rect)
+    decode_trle_rect(&decompressed, rect, levels)
 }
 
 pub(super) fn inflate_zrle_payload(
@@ -755,7 +932,7 @@ pub(super) fn zrle_uncompressed_limit(rect: RfbRect) -> Result<usize, String> {
         .ok_or_else(|| "VNC ZRLE expanded byte count overflowed.".to_string())
 }
 
-pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect) -> Result<Vec<u8>, String> {
+pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect, levels: u8) -> Result<Vec<u8>, String> {
     let mut reader = io::Cursor::new(data);
     let mut bytes = vec![0; rect_byte_len(rect)?];
 
@@ -763,17 +940,20 @@ pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect) -> Result<Vec<u8>, St
         for tile_x in (0..rect.width).step_by(VNC_ZRLE_TILE_SIZE as usize) {
             let tile_width = (rect.width - tile_x).min(VNC_ZRLE_TILE_SIZE);
             let tile_height = (rect.height - tile_y).min(VNC_ZRLE_TILE_SIZE);
-            decode_trle_tile(
-                &mut reader,
-                &mut bytes,
-                rect.width,
-                RfbRect {
-                    x: tile_x,
-                    y: tile_y,
-                    width: tile_width,
-                    height: tile_height,
-                },
-            )?;
+            let wavelet = levels > 0 && data.get(reader.position() as usize) == Some(&VNC_TRLE_RAW);
+            if wavelet {
+                reader.set_position(reader.position() + 1);
+            }
+            let tile = RfbRect {
+                x: tile_x,
+                y: tile_y,
+                width: tile_width,
+                height: tile_height,
+            };
+            decode_trle_tile(&mut reader, &mut bytes, rect.width, tile)?;
+            if wavelet {
+                zywrle::synthesize(&mut bytes, rect.width, tile, levels);
+            }
         }
     }
 

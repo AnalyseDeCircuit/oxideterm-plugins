@@ -141,6 +141,7 @@ pub(super) fn read_tight_interaction_capabilities(
 pub(super) struct VncVendorFileActions {
     pub(super) messages: Vec<Vec<u8>>,
     pub(super) events: Vec<RemoteDesktopHelperEvent>,
+    pub(super) capabilities_changed: bool,
 }
 
 struct PendingFileList {
@@ -199,6 +200,7 @@ impl DownloadBatch {
 
 pub(super) struct VncVendorFileSession {
     capabilities: TightFileCapabilities,
+    ultravnc: UltraVncFileSession,
     canceled_transfers: HashSet<String>,
     active_upload: Option<String>,
     pending_list: Option<PendingFileList>,
@@ -217,6 +219,7 @@ impl VncVendorFileSession {
     pub(super) fn new(capabilities: TightFileCapabilities) -> Self {
         Self {
             capabilities,
+            ultravnc: UltraVncFileSession::default(),
             canceled_transfers: HashSet::new(),
             active_upload: None,
             pending_list: None,
@@ -226,7 +229,14 @@ impl VncVendorFileSession {
         }
     }
 
+    pub(super) fn ultravnc_enabled(&self) -> bool {
+        self.ultravnc.is_enabled()
+    }
+
     pub(super) fn cancel_upload(&mut self, transfer_id: String) -> Option<Vec<u8>> {
+        if self.ultravnc.is_enabled() {
+            return self.ultravnc.cancel_upload(&transfer_id);
+        }
         const REASON: &[u8] = b"Canceled.";
         if self.active_upload.as_deref() == Some(transfer_id.as_str()) {
             self.active_upload = None;
@@ -241,6 +251,9 @@ impl VncVendorFileSession {
         request_id: String,
         path: String,
     ) -> Result<Vec<u8>, String> {
+        if self.ultravnc.is_enabled() {
+            return self.ultravnc.request_list(request_id, path);
+        }
         if !self.capabilities.list {
             return Err("VNC server did not negotiate Tight file listing.".to_string());
         }
@@ -262,6 +275,14 @@ impl VncVendorFileSession {
         destination: PathBuf,
         conflict_policy: RemoteDesktopFileConflictPolicy,
     ) -> Result<VncVendorFileActions, String> {
+        if self.ultravnc.is_enabled() {
+            return self.ultravnc.start_download(
+                transfer_id,
+                remote_paths,
+                destination,
+                conflict_policy,
+            );
+        }
         if !self.capabilities.download {
             return Err("VNC server did not negotiate Tight file download.".to_string());
         }
@@ -352,6 +373,9 @@ impl VncVendorFileSession {
     }
 
     pub(super) fn cancel_download(&mut self, transfer_id: String) -> VncVendorFileActions {
+        if self.ultravnc.is_enabled() {
+            return self.ultravnc.cancel_download(transfer_id);
+        }
         let mut actions = VncVendorFileActions::default();
         if self
             .active_download
@@ -379,6 +403,25 @@ impl VncVendorFileSession {
         transfer_id: &str,
         paths: &[PathBuf],
     ) -> Result<Vec<u8>, String> {
+        self.upload_to(transfer_id, paths, None)
+    }
+    pub(super) fn upload_to(
+        &mut self,
+        transfer_id: &str,
+        paths: &[PathBuf],
+        remote_directory: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        if self.ultravnc.is_enabled() {
+            return self
+                .ultravnc
+                .start_upload(transfer_id, paths, remote_directory);
+        }
+        if let Some(dir) = remote_directory {
+            validate_remote_path(dir)?;
+            if !self.listings.contains_key(dir) {
+                return Err("Select a listed destination folder.".into());
+            }
+        }
         if !self.capabilities.upload {
             return Err("VNC server did not negotiate Tight file upload.".to_string());
         }
@@ -386,7 +429,7 @@ impl VncVendorFileSession {
             return Err("VNC file upload count is outside the helper limit.".to_string());
         }
 
-        self.active_upload = Some(transfer_id.to_string());
+        let mut chosen = HashSet::new();
         // One owned payload keeps a multi-chunk upload atomic at the bounded
         // writer queue. RFB still sees the individual concatenated messages.
         let mut payload = Vec::new();
@@ -395,7 +438,22 @@ impl VncVendorFileSession {
             if self.canceled_transfers.remove(transfer_id) {
                 return Err("VNC file upload was canceled.".to_string());
             }
-            let source = validate_local_upload_file(path)?;
+            let mut source = validate_local_upload_file(path)?;
+            if let Some(parent) = remote_directory {
+                let name =
+                    std::str::from_utf8(&source.remote_name).map_err(|_| "Invalid filename")?;
+                if !chosen.insert(name.to_owned())
+                    || self
+                        .listings
+                        .get(parent)
+                        .is_some_and(|entries| entries.iter().any(|entry| entry.name == name))
+                {
+                    return Err("A destination with this name is already listed.".into());
+                }
+                let path = remote_child_path(parent, name);
+                validate_remote_path(&path)?;
+                source.remote_name = path.into_bytes();
+            }
             total_size = total_size
                 .checked_add(source.size)
                 .ok_or_else(|| "VNC file upload size overflowed.".to_string())?;
@@ -406,6 +464,7 @@ impl VncVendorFileSession {
                 payload.extend_from_slice(&message);
             }
         }
+        self.active_upload = Some(transfer_id.to_string());
         Ok(payload)
     }
 
@@ -415,6 +474,13 @@ impl VncVendorFileSession {
         reader: &mut impl Read,
     ) -> Result<VncVendorFileActions, String> {
         match message_type {
+            ULTRAVNC_FILE_TRANSFER_MESSAGE_TYPE
+                if !self.capabilities.list
+                    && !self.capabilities.download
+                    && !self.capabilities.upload =>
+            {
+                self.ultravnc.observe_server_message(reader)
+            }
             130 if self.capabilities.list => self.read_file_list(reader),
             131 if self.capabilities.download => self.read_download_data(reader),
             132 if self.capabilities.upload => self.read_upload_cancel(reader),
@@ -425,6 +491,11 @@ impl VncVendorFileSession {
 
     pub(super) fn accepts_server_message(&self, message_type: u8) -> bool {
         match message_type {
+            ULTRAVNC_FILE_TRANSFER_MESSAGE_TYPE => {
+                !self.capabilities.list
+                    && !self.capabilities.download
+                    && !self.capabilities.upload
+            }
             130 => self.capabilities.list,
             131 | 133 => self.capabilities.download,
             132 => self.capabilities.upload,
@@ -458,6 +529,7 @@ impl VncVendorFileSession {
                 events: vec![RemoteDesktopHelperEvent::VncRemoteFileListFailed {
                     request_id: pending.request_id,
                 }],
+                capabilities_changed: false,
             });
         }
 
@@ -505,6 +577,7 @@ impl VncVendorFileSession {
                 path: pending.path,
                 entries,
             }],
+            capabilities_changed: false,
         })
     }
 
@@ -657,6 +730,7 @@ impl VncVendorFileSession {
                 transfer_id: batch.transfer_id,
                 kind: RemoteDesktopFileTransferFailureKind::Remote,
             }],
+            capabilities_changed: false,
         })
     }
 
@@ -677,6 +751,7 @@ impl VncVendorFileSession {
                 transfer_id: batch.transfer_id,
                 kind,
             }],
+            capabilities_changed: false,
         }
     }
 
@@ -694,6 +769,7 @@ impl VncVendorFileSession {
                 transfer_id,
                 message,
             }],
+            capabilities_changed: false,
         })
     }
 }
@@ -1090,6 +1166,17 @@ mod tests {
         let end = &payload[payload.len() - 10..];
         assert_eq!(end[0], FILE_UPLOAD_DATA.code as u8);
         assert_eq!(&end[2..6], &[0, 0, 0, 0]);
+        assert!(
+            session
+                .upload_to("new", std::slice::from_ref(&file_path), Some("/unlisted"))
+                .is_err()
+        );
+        session.listings.insert("/incoming".into(), vec![]);
+        let bytes = session
+            .upload_to("new", &[file_path], Some("/incoming"))
+            .unwrap();
+        let size = u16::from_be_bytes([bytes[2], bytes[3]]) as usize;
+        assert_eq!(&bytes[8..8 + size], b"/incoming/ordinary.txt");
     }
 
     #[cfg(unix)]

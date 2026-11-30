@@ -19,7 +19,7 @@
     ]
   },
   "engines": {
-    "oxideterm": ">2.4.0"
+    "oxideterm": ">=2.4.3"
   },
   "contributes": {
     "remoteDesktop": {
@@ -34,6 +34,9 @@
         "multiMonitor": true,
         "resize": true,
         "cursor": true,
+        "rdpLaunchOptions": true,
+        "rdpPrinter": true,
+        "rdpSharedFolder": true,
         "binaryFrames": true
       }
     }

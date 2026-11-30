@@ -197,8 +197,10 @@ pub(super) async fn connect_native_rdp(
         input_tx.clone(),
         output_tx.clone(),
         config.graphics_epoch,
-        config.session_options,
+        config.session_options.clone(),
         config.monitor_layout.clone(),
+        config.shared_folder.as_deref(),
+        config.shared_folder_writable,
     )?;
     let should_upgrade = {
         let connect_begin = ironrdp_tokio::connect_begin(&mut framed, &mut connector);
@@ -252,7 +254,12 @@ pub(super) async fn connect_native_rdp(
             &mut network_client,
             connector::ServerName::new(config.destination.host().to_string()),
             server_public_key.to_owned(),
-            None,
+            config.session_options.rdp.negotiate_kerberos.then(|| {
+                connector::credssp::KerberosConfig {
+                    hostname: RDP_CLIENT_NAME.to_owned(),
+                    kdc_proxy_url: None,
+                }
+            }),
         );
         tokio::pin!(connect_finalize);
         loop {
@@ -388,6 +395,8 @@ pub(super) fn attach_client_virtual_channels(
     graphics_epoch: u64,
     session_options: RemoteDesktopSessionOptions,
     monitor_layout: RemoteDesktopMonitorLayout,
+    shared_folder: Option<&std::path::Path>,
+    shared_folder_writable: bool,
 ) -> connector::ConnectorResult<(EgfxSessionBridge, Arc<Mutex<RdpDisplayState>>)> {
     let display = Arc::new(Mutex::new(
         RdpDisplayState::new(
@@ -422,6 +431,15 @@ pub(super) fn attach_client_virtual_channels(
             dynamic_channels.with_dynamic_channel(AudioInputClient::new(input_tx.clone()));
     }
     connector.attach_static_channel(dynamic_channels);
+    if session_options.rdp.redirect_printer || shared_folder.is_some() {
+        super::devices::attach(
+            connector,
+            session_options.audio.playback,
+            session_options.rdp.redirect_printer,
+            shared_folder,
+            shared_folder_writable,
+        )?;
+    }
 
     // CLIPRDR is attached as a normal static channel while the backend itself
     // bridges callbacks into OxideTerm's helper protocol.
@@ -461,6 +479,8 @@ mod monitor_layout_tests {
             let mut worker = RdpWorkerConfig {
                 endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
                 transport_endpoint: None,
+                shared_folder: None,
+                shared_folder_writable: false,
                 socks_proxy: None,
                 size: RemoteDesktopSize {
                     width: 3152,
@@ -500,8 +520,10 @@ mod monitor_layout_tests {
                 input_tx,
                 output_tx,
                 config.graphics_epoch,
-                config.session_options,
+                config.session_options.clone(),
                 config.monitor_layout.clone(),
+                None,
+                false,
             )
             .unwrap();
             let channel = connector
@@ -855,6 +877,11 @@ pub(super) async fn run_native_rdp_active_session(
                     RdpInputEvent::Close => active_stage.graceful_shutdown()?,
                 } }
             }
+            _ = wait_for_pending_device_poll(
+                super::devices::has_pending_work() && reactivation.is_none()
+            ) => {
+                super::devices::poll(&mut active_stage)?.into_iter().collect()
+            }
             _ = clipboard_cleanup.tick() => {
                 drive_clipboard_timeouts(&mut active_stage)?
             }
@@ -980,6 +1007,14 @@ pub(super) async fn wait_for_graphics_accumulator_flush(delay: Option<Duration>)
     }
 }
 
+async fn wait_for_pending_device_poll(active: bool) {
+    if active {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    } else {
+        future::pending::<()>().await;
+    }
+}
+
 pub(super) fn flush_pending_rdp_graphics_updates(
     output_tx: &ClientRdpOutputSender,
     image: &DecodedImage,
@@ -1024,6 +1059,18 @@ pub(super) fn flush_rdp_graphics_updates(
         return send_client_rdp_base_frame(output_tx, image, frame_state, true);
     }
 
+    match output_tx.check_graphics_capacity(false) {
+        Ok(()) => {}
+        Err(mpsc::TrySendError::Full(_)) => {
+            frame_state.pending_base_frame = true;
+            frame_state.graphics_sync.mark_needs_base();
+            return Ok(());
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => {
+            return Err(session::general_err!("RDP output channel closed"));
+        }
+    }
+
     let trace_id = frame_state.next_graphics_trace_id();
     let event = attach_graphics_metadata(
         accumulated_graphics_event(image, rects),
@@ -1059,6 +1106,9 @@ pub(super) fn send_client_rdp_base_frame(
     if frame_state.awaiting_reactivation {
         frame_state.graphics_sync.mark_needs_base();
         return Ok(());
+    }
+    if let Err(mpsc::TrySendError::Disconnected(_)) = output_tx.check_graphics_capacity(true) {
+        return Err(session::general_err!("RDP output channel closed"));
     }
     let trace_id = frame_state.next_graphics_trace_id();
     frame_state.graphics_accumulator.clear();

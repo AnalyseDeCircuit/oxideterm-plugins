@@ -31,7 +31,6 @@ use oxideterm_remote_desktop::{
     RemoteDesktopRemoteFileKind, RemoteDesktopSecret, RemoteDesktopServerCertificate,
     RemoteDesktopServerIdentityKind, RemoteDesktopSessionOptions, RemoteDesktopSessionStatus,
     RemoteDesktopSize, RemoteDesktopWheelDelta, read_request_line, run_fake_backend_stdio,
-    write_event_line,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -66,10 +65,64 @@ const REMOTE_DESKTOP_DIAGNOSTICS_ENV: &str = "OXIDETERM_REMOTE_DESKTOP_DIAGNOSTI
 const MAX_VNC_FRAME_BYTES: usize = 128 * 1024 * 1024;
 const VNC_MAX_FRAME_UPDATE_REGIONS: usize = 16;
 
-type SharedEventWriter = Arc<Mutex<io::Stdout>>;
-type SharedVncWriter = SyncSender<VncIoCommand>;
+#[derive(Clone)]
+struct VncIoWakeOnDrop(Arc<VncIoWaker>);
+
+impl Drop for VncIoWakeOnDrop {
+    fn drop(&mut self) {
+        self.0.wake();
+    }
+}
+
+#[derive(Clone)]
+struct SharedVncWriter {
+    tx: SyncSender<VncIoCommand>,
+    // Declared last so `tx` disconnects before the I/O owner is woken.
+    wake_on_drop: VncIoWakeOnDrop,
+}
+
+impl SharedVncWriter {
+    fn try_send(
+        &self,
+        command: VncIoCommand,
+    ) -> Result<(), std::sync::mpsc::TrySendError<VncIoCommand>> {
+        self.tx.try_send(command)?;
+        self.wake_on_drop.0.wake();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn send(&self, command: VncIoCommand) -> Result<(), std::sync::mpsc::SendError<VncIoCommand>> {
+        self.tx.send(command)?;
+        self.wake_on_drop.0.wake();
+        Ok(())
+    }
+
+    fn wake(&self) {
+        self.wake_on_drop.0.wake();
+    }
+}
+
+fn vnc_io_channel(capacity: usize) -> (SharedVncWriter, Receiver<VncIoCommand>, Arc<VncIoWaker>) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(capacity);
+    let waker = Arc::new(VncIoWaker::new());
+    (
+        SharedVncWriter {
+            tx,
+            wake_on_drop: VncIoWakeOnDrop(waker.clone()),
+        },
+        rx,
+        waker,
+    )
+}
+
+enum VncWorkerMessage {
+    Request(RemoteDesktopHelperRequest),
+    Wake,
+}
 
 struct VncSessionConfig {
+    socks_proxy: Option<oxideterm_remote_desktop::RemoteDesktopSocksProxy>,
     endpoint: RemoteDesktopEndpoint,
     transport_endpoint: Option<RemoteDesktopEndpoint>,
     read_only: bool,
@@ -125,8 +178,15 @@ enum VncProtocolVersion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum VncSecuritySelection {
+    Ra2,
+    Ra256,
+    Ra2Ne,
+    Ra256Ne,
     None,
     VncAuth,
+    Ard,
+    MsLogonII,
+    TightUnixLogin,
     TlsNone,
     TlsVnc,
     TlsPlain,
@@ -186,6 +246,13 @@ impl VncSecuritySelection {
         match self {
             Self::None => "none",
             Self::VncAuth => "vnc-auth",
+            Self::Ra2 => "rsa-aes-128",
+            Self::Ra256 => "rsa-aes-256",
+            Self::Ra2Ne => "rsa-aes-128ne",
+            Self::Ra256Ne => "rsa-aes-256ne",
+            Self::Ard => "ard",
+            Self::MsLogonII => "ms-logon-ii",
+            Self::TightUnixLogin => "tight/unix-login",
             Self::TlsNone => "tls-none",
             Self::TlsVnc => "tls-vnc",
             Self::TlsPlain => "tls-plain",
@@ -201,6 +268,13 @@ impl VncSecuritySelection {
         matches!(
             self,
             Self::VncAuth
+                | Self::Ra2
+                | Self::Ra256
+                | Self::Ra2Ne
+                | Self::Ra256Ne
+                | Self::Ard
+                | Self::MsLogonII
+                | Self::TightUnixLogin
                 | Self::TlsVnc
                 | Self::TlsPlain
                 | Self::TlsSasl
@@ -213,7 +287,13 @@ impl VncSecuritySelection {
     fn requires_username(self) -> bool {
         matches!(
             self,
-            Self::TlsPlain | Self::TlsSasl | Self::X509Plain | Self::X509Sasl
+            Self::Ard
+                | Self::MsLogonII
+                | Self::TightUnixLogin
+                | Self::TlsPlain
+                | Self::TlsSasl
+                | Self::X509Plain
+                | Self::X509Sasl
         )
     }
 
@@ -256,7 +336,7 @@ fn run() -> Result<(), String> {
 }
 
 fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
-    let writer = Arc::new(Mutex::new(io::stdout()));
+    let writer = SharedEventWriter::stdio();
     let diagnostics = VncDiagnostics::from_env();
     let Some(first_request) = read_request_line(reader).map_err(|error| error.to_string())? else {
         return Ok(());
@@ -266,6 +346,8 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         endpoint,
         transport_endpoint,
         socks_proxy,
+        shared_folder: _,
+        shared_folder_writable: _,
         password_available,
         username_available,
         size,
@@ -285,8 +367,8 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         return Ok(());
     };
 
-    if socks_proxy.is_some() {
-        return Err("SOCKS5 proxy is supported only for RDP connections".into());
+    if socks_proxy.is_some() && transport_endpoint.is_some() {
+        return Err("An SSH gateway owns the VNC upstream route".into());
     }
     if protocol != RemoteDesktopProtocol::Vnc {
         send_event(
@@ -300,6 +382,7 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
     }
 
     let session_config = VncSessionConfig {
+        socks_proxy,
         endpoint,
         transport_endpoint,
         read_only,
@@ -334,10 +417,15 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
             }
             RemoteDesktopHelperRequest::Reconnect => {
                 control.request_reconnect();
+                // Wake a blocked session recv() without queueing a stale
+                // Reconnect request that could cancel the next attempt.
+                let _ = request_tx.try_send(VncWorkerMessage::Wake);
             }
-            request => request_tx.try_send(request).map_err(|error| {
-                format!("VNC session request queue rejected a request: {error}")
-            })?,
+            request => request_tx
+                .try_send(VncWorkerMessage::Request(request))
+                .map_err(|error| {
+                    format!("VNC session request queue rejected a request: {error}")
+                })?,
         }
     }
     control.request_close();
@@ -396,7 +484,7 @@ impl VncSessionControl {
 
 fn run_vnc_session(
     mut config: VncSessionConfig,
-    request_rx: Receiver<RemoteDesktopHelperRequest>,
+    request_rx: Receiver<VncWorkerMessage>,
     writer: SharedEventWriter,
     diagnostics: VncDiagnostics,
     control: Arc<VncSessionControl>,
@@ -438,7 +526,8 @@ fn run_vnc_session(
         let mut preflight = match connect_vnc_security_preflight(
             &config.endpoint,
             config.transport_endpoint.as_ref(),
-            config.session_options.vnc.security_policy,
+            config.socks_proxy.as_ref(),
+            &config.session_options.vnc,
             config.username_available,
             config.password_available,
             canceled.clone(),
@@ -566,7 +655,7 @@ fn run_vnc_session(
 
 fn run_vnc_connected_requests(
     config: &mut VncSessionConfig,
-    request_rx: &Receiver<RemoteDesktopHelperRequest>,
+    request_rx: &Receiver<VncWorkerMessage>,
     control: &VncSessionControl,
     event_writer: &SharedEventWriter,
     connection: &mut VncConnection,
@@ -583,10 +672,10 @@ fn run_vnc_connected_requests(
         let request = if let Some(request) = deferred_requests.pop_front() {
             request
         } else {
-            match request_rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(request) => request,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            match request_rx.recv() {
+                Ok(VncWorkerMessage::Request(request)) => request,
+                Ok(VncWorkerMessage::Wake) => continue,
+                Err(std::sync::mpsc::RecvError) => {
                     return Ok(VncRequestAction::Close);
                 }
             }
@@ -599,7 +688,7 @@ fn run_vnc_connected_requests(
 }
 
 fn wait_for_vnc_authentication(
-    request_rx: &Receiver<RemoteDesktopHelperRequest>,
+    request_rx: &Receiver<VncWorkerMessage>,
     control: &VncSessionControl,
     certificate: &RemoteDesktopServerCertificate,
     username_required: bool,
@@ -610,10 +699,10 @@ fn wait_for_vnc_authentication(
         if control.close_requested.load(Ordering::Acquire) || control.reconnect_requested() {
             return Err(VncError::cancelled());
         }
-        let request = match request_rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(request) => request,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+        let request = match request_rx.recv() {
+            Ok(VncWorkerMessage::Request(request)) => request,
+            Ok(VncWorkerMessage::Wake) => continue,
+            Err(std::sync::mpsc::RecvError) => {
                 return Err(VncError::cancelled());
             }
         };
@@ -679,7 +768,17 @@ fn vnc_identity_challenge(
     preflight: &VncSecurityPreflight,
 ) -> RemoteDesktopServerCertificate {
     let challenge_id = Uuid::new_v4().to_string();
-    let identity_kind = if preflight.peer_identity_verified() {
+    let identity_kind = if matches!(
+        preflight.security,
+        VncSecuritySelection::Ra2 | VncSecuritySelection::Ra256
+    ) {
+        RemoteDesktopServerIdentityKind::RsaPublicKey
+    } else if matches!(
+        preflight.security,
+        VncSecuritySelection::Ra2Ne | VncSecuritySelection::Ra256Ne
+    ) {
+        RemoteDesktopServerIdentityKind::RsaAuthenticationOnly
+    } else if preflight.peer_identity_verified() {
         RemoteDesktopServerIdentityKind::X509Certificate
     } else if preflight.encrypted() {
         RemoteDesktopServerIdentityKind::AnonymousTls
@@ -885,6 +984,26 @@ fn handle_real_vnc_request(
                 )?;
             }
         }
+        RemoteDesktopHelperRequest::VncUploadLocalFiles {
+            transfer_id,
+            local_paths,
+            remote_directory,
+        } => {
+            let result = if config.read_only || !config.session_options.clipboard.files {
+                Err("VNC file upload is disabled.".into())
+            } else {
+                connection.upload_to_directory(&transfer_id, &local_paths, &remote_directory)
+            };
+            if let Err(message) = result {
+                send_event(
+                    event_writer,
+                    RemoteDesktopHelperEvent::ClipboardTransferFailed {
+                        transfer_id,
+                        message,
+                    },
+                )?;
+            }
+        }
         RemoteDesktopHelperRequest::CancelVncFileTransfer { transfer_id } => {
             connection.cancel_file_transfer(transfer_id)?;
         }
@@ -926,6 +1045,7 @@ struct VncConnection {
     transport: Option<Box<dyn VncTransport>>,
     writer: SharedVncWriter,
     io_rx: Option<Receiver<VncIoCommand>>,
+    io_waker: Option<Arc<VncIoWaker>>,
     event_writer: SharedEventWriter,
     diagnostics: VncDiagnostics,
     canceled: Arc<AtomicBool>,
@@ -938,6 +1058,7 @@ struct VncConnection {
     capabilities: SharedVncCapabilities,
     desktop_resize: SharedVncDesktopResize,
     h264: Option<VncH264State>,
+    encoding_preferences: VncEncodingPreferences,
     reader_handle: Option<thread::JoinHandle<()>>,
     reader_done: Option<Receiver<()>>,
     width: u16,
@@ -1356,6 +1477,7 @@ mod decode;
 mod desktop_size;
 mod encodings;
 mod error;
+mod event_writer;
 mod h264;
 mod input;
 mod input_ext;
@@ -1363,6 +1485,7 @@ mod performance;
 mod protocol;
 mod security;
 mod transport;
+mod ultravnc_files;
 mod vendor_files;
 
 use audio::*;
@@ -1372,14 +1495,19 @@ use connection::*;
 use decode::*;
 use desktop_size::*;
 use encodings::*;
+mod pixels;
+mod zywrle;
 use error::*;
+use event_writer::SharedEventWriter;
 use h264::*;
 use input::*;
 use input_ext::*;
+use oxideterm_remote_desktop::VncDepth;
 use performance::*;
 use protocol::*;
 use security::*;
 use transport::*;
+use ultravnc_files::*;
 use vendor_files::*;
 
 #[cfg(test)]
