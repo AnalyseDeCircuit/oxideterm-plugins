@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { unzipSync } from 'fflate';
 
 const protocol = process.argv[2];
-if (!['rdp', 'vnc'].includes(protocol)) throw new Error('Choose rdp or vnc');
+if (!['rdp', 'vnc', 'spice'].includes(protocol)) throw new Error('Choose rdp, vnc or spice');
 const root = path.resolve(import.meta.dirname, '..', 'plugins', protocol);
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
 const packages = fs.readdirSync(path.join(root, 'dist')).filter(file => file.startsWith(`${protocol}-${manifest.version}-`) && file.endsWith('.zip'));
@@ -68,7 +68,7 @@ try {
       assert.equal(payload.length, header.payloadLen);
       for (let pixel = 0; pixel < payload.length / 4; pixel++) {
         const stripe = Math.floor(pixel / header.size.width) % 255;
-        assert.deepEqual([...payload.subarray(pixel * 4, pixel * 4 + 4)], [protocol === 'rdp' ? 0x30 : 0x80, stripe, 255 - stripe, 255]);
+        assert.deepEqual([...payload.subarray(pixel * 4, pixel * 4 + 4)], [protocol === 'rdp' ? 0x30 : protocol === 'spice' ? 0x40 : 0x80, stripe, 255 - stripe, 255]);
       }
       offset += header.payloadLen;
     }

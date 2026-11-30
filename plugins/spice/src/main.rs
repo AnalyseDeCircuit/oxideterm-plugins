@@ -37,6 +37,18 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().any(|arg| arg == "--fake") {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        let mut backend = oxideterm_remote_desktop::RemoteDesktopFakeBackend::default();
+        return oxideterm_remote_desktop::run_fake_backend_stdio(
+            &mut backend,
+            &mut BufReader::new(stdin.lock()),
+            &mut BufWriter::new(stdout.lock()),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    }
     let mut reader = BufReader::new(io::stdin());
     let writer: EventWriter = Arc::new(Mutex::new(BufWriter::with_capacity(
         64 * 1024,

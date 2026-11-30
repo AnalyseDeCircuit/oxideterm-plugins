@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.remote-desktop.spice",
   "name": "SPICE",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SPICE virtual machine consoles using OxideSpice with TLS, WebDAV folder sharing, virtual USB CD-ROM, clipboard, audio and file upload.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",
