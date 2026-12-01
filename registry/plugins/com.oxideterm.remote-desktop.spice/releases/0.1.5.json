@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.1.5",
+    "engines": {
+      "oxideterm": ">=2.4.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-aarch64-apple-darwin.zip",
+        "checksum": "sha256:54998b5bf2beafe816f668f02ce5070fc6b942603b783f356e56a13cdeea4378",
+        "size": 4250982
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-x86_64-apple-darwin.zip",
+        "checksum": "sha256:f5511b49ddde577503bddc8bc03ab2bfb88de4ce605a73cb70dd31ce5c3b8f04",
+        "size": 4437336
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:3dd2ade3de76321acfdf7eb7c300117540810b08f9516d0b0d420ed317af379d",
+        "size": 4640636
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ec84d2a9d0befbf82de191c3eca2d050682c9c7d97838dbc703f4cdc8315b669",
+        "size": 4648774
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:9d4ff8ff9373e0681a11098820799a20bbaa7b294092d03bf373c7c89834e0bf",
+        "size": 3957520
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/spice-v0.1.5/spice-0.1.5-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:df7b955481740c55ca3df10dc2c52047bd3b819cfc85becf9df0aa8de1a5812f",
+        "size": 3659308
+      }
+    ]
+  },
+  "publishedAt": "2026-12-01T11:15:49Z"
+}

@@ -1915,17 +1915,17 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-01T10:18:33Z",
+      "updatedAt": "2026-12-01T11:15:49Z",
       "listedAt": "2026-11-30T10:42:48.553Z",
-      "latestReleaseAt": "2026-12-01T10:18:33Z",
-      "version": "0.1.4",
+      "latestReleaseAt": "2026-12-01T11:15:49Z",
+      "version": "0.1.5",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/ad75cb812f44de53df950a58365e88dd691484816f5d47a685392d6471354cf3.json",
-        "checksum": "sha256:ad75cb812f44de53df950a58365e88dd691484816f5d47a685392d6471354cf3",
-        "size": 11309
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/c5caff2b1564fbd009606b4ba47c68fa6333c17f181312849c4b688d51027bc7.json",
+        "checksum": "sha256:c5caff2b1564fbd009606b4ba47c68fa6333c17f181312849c4b688d51027bc7",
+        "size": 13488
       }
     }
   ]
