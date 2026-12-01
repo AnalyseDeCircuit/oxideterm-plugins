@@ -120,6 +120,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block2"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
+dependencies = [
+ "objc2",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1033,6 +1042,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-core-audio"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1178,9 +1198,14 @@ dependencies = [
 [[package]]
 name = "oxideterm-pcm-audio"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=879fbc28dacad0b4ca1d50edff35eadaefd2c2b8#879fbc28dacad0b4ca1d50edff35eadaefd2c2b8"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=21a41740494da84d1acc08ebc3ec49588cecc24e#21a41740494da84d1acc08ebc3ec49588cecc24e"
 dependencies = [
+ "block2",
  "cpal",
+ "objc2",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -1199,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",
@@ -1694,7 +1719,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
