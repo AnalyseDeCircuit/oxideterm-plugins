@@ -1,0 +1,7 @@
+{
+  "engines": {
+    "oxideterm": ">2.2.1, <=2.4.2"
+  },
+  "reason": "Pre-2.4.3 remote desktop helper protocol; OxideTerm >=2.4.3 requires rdp >=0.3.0",
+  "recordedAt": "2026-12-01T19:01:30.965Z"
+}

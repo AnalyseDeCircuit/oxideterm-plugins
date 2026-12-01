@@ -842,9 +842,9 @@
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/9814837934bf923ae9737e5f27a9d8ae37665376fdf12fdffd4e14c81eead2da.json",
-        "checksum": "sha256:9814837934bf923ae9737e5f27a9d8ae37665376fdf12fdffd4e14c81eead2da",
-        "size": 17697
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/72e6ce23c0e3ed813a7bed0ddb8bbc232653c15691b5b250013d940a35ef1557.json",
+        "checksum": "sha256:72e6ce23c0e3ed813a7bed0ddb8bbc232653c15691b5b250013d940a35ef1557",
+        "size": 18295
       }
     },
     {
@@ -866,9 +866,9 @@
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/1ba26b0c10755bafe0f77d3021a3e7b323f0486ca75a78f3280e0e58734ba295.json",
-        "checksum": "sha256:1ba26b0c10755bafe0f77d3021a3e7b323f0486ca75a78f3280e0e58734ba295",
-        "size": 26315
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/a0c844ca53c394b52e805b1d2da95d1a47672198bc23518f4229bfaf8eb16a4d.json",
+        "checksum": "sha256:a0c844ca53c394b52e805b1d2da95d1a47672198bc23518f4229bfaf8eb16a4d",
+        "size": 27811
       }
     },
     {
