@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.remote-desktop.vnc",
   "listedAt": "2026-10-05T15:46:16.000Z",
-  "latestReleaseAt": "2026-12-01T10:16:18Z",
+  "latestReleaseAt": "2026-12-01T11:23:26Z",
   "name": "VNC",
   "description": "VNC connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
   "author": "OxideTerm",
