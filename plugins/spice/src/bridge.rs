@@ -791,6 +791,7 @@ impl SpiceSessionBridge {
                 }
             }
             HelperEvent::Cursor {
+                channel_id,
                 x,
                 y,
                 visible,
@@ -818,12 +819,24 @@ impl SpiceSessionBridge {
                             },
                         });
                     }
-                    out_events.push(RemoteDesktopHelperEvent::Cursor {
-                        x: x.max(0) as u32,
-                        y: y.max(0) as u32,
-                        width: u32::from(width),
-                        height: u32::from(height),
-                    });
+                    // Cursor positions are relative to their display, while the host paints one desktop.
+                    let origin = if self.displays.len() > 1 {
+                        self.compute_display_layout()
+                            .2
+                            .into_iter()
+                            .find(|&(id, ..)| id == channel_id)
+                            .map(|(_, x, y, ..)| (x, y))
+                    } else {
+                        Some((0, 0))
+                    };
+                    if let Some((left, top)) = origin {
+                        out_events.push(RemoteDesktopHelperEvent::Cursor {
+                            x: left.saturating_add(x.max(0) as u32),
+                            y: top.saturating_add(y.max(0) as u32),
+                            width: u32::from(width),
+                            height: u32::from(height),
+                        });
+                    }
                 }
             }
             HelperEvent::ClipboardOffer {
@@ -2073,6 +2086,12 @@ mod tests {
         assert!(matches!(reqs.as_slice(), [HelperRequest::PointerPosition {
             x: 1, y: 1, display_id: 0, ..
         }]));
+        let (events, _) = bridge.handle_spice_event(HelperEvent::Cursor {
+            connection_generation: 1, cursor_epoch: 1, channel_id: 0,
+            x: 1, y: 1, visible: true, width: 0, height: 0,
+            hot_spot_x: 0, hot_spot_y: 0, shape_id: None, rgba: Vec::new(),
+        });
+        assert!(matches!(events.as_slice(), [RemoteDesktopHelperEvent::Cursor { x: 3, y: 1, .. }]));
     }
 
     #[test]
