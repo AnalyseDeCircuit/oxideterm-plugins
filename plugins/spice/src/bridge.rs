@@ -4,16 +4,18 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
 
 use oxide_spice_helper_protocol::{
     HelperAgentStateKind, HelperButtonState, HelperChannelCapabilities, HelperChannelSubscriptions,
     HelperClipboardFormat, HelperClipboardSelection, HelperConnectOptions, HelperDisplayConfig,
     HelperEndpoint, HelperErrorCategory, HelperEvent, HelperFileTransferState,
-    HelperImageCompression, HelperKeyState, HelperMonitor, HelperMouseButton,
-    HelperPlaybackStateKind, HelperRequest, HelperSecret, HelperStatus, HelperTransportSecurity,
-    HelperVideoCodec,
+    HelperImageCompression, HelperKeyState, HelperMonitor, HelperMouseButton, HelperMouseMode,
+    HelperPlaybackStateKind, HelperRecordStateKind, HelperRequest, HelperSecret, HelperStatus,
+    HelperTransportSecurity, HelperVideoCodec,
 };
-use oxideterm_pcm_audio::{HostAudioRoutingBridge, PcmS16LePlayback};
+use oxideterm_pcm_audio::{HostAudioRoutingBridge, PcmS16LeCapture, PcmS16LePlayback};
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus, RemoteDesktopClipboardData,
     RemoteDesktopClipboardFormat, RemoteDesktopCursorShape, RemoteDesktopEndpoint,
@@ -21,10 +23,11 @@ use oxideterm_remote_desktop::{
     RemoteDesktopFrameCompression, RemoteDesktopFrameFormat, RemoteDesktopFrameUpdate,
     RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKeyState,
     RemoteDesktopLockKeys, RemoteDesktopMonitorLayout, RemoteDesktopMouseButton,
-    RemoteDesktopMouseButtonState, RemoteDesktopRect, RemoteDesktopSecret,
-    RemoteDesktopSessionOptions, RemoteDesktopSessionStatus, RemoteDesktopSize,
-    RemoteDesktopSpiceCompression, RemoteDesktopSpiceVideoCodec,
+    RemoteDesktopMouseButtonState, RemoteDesktopPointerMode, RemoteDesktopRect,
+    RemoteDesktopSecret, RemoteDesktopSessionOptions, RemoteDesktopSessionStatus,
+    RemoteDesktopSize, RemoteDesktopSpiceCompression, RemoteDesktopSpiceVideoCodec,
 };
+use tokio::sync::mpsc::Sender as TokioSender;
 
 use crate::scancodes::dom_code_to_xt_scancode;
 
@@ -84,7 +87,7 @@ pub(crate) fn build_connect_options(
     let subscriptions = HelperChannelSubscriptions {
         disabled: Default::default(),
         playback: config.session_options.audio.playback,
-        record: false,
+        record: config.session_options.audio.capture,
         // Keep usbredir subscribed so virtual USB CD-ROM can mount ISOs at runtime.
         usbredir: true,
         smartcard: spice.smartcard,
@@ -348,11 +351,26 @@ struct SpiceUploadBatch {
     failed: bool,
 }
 
+#[derive(Clone, Default)]
+struct AudioChannelGain {
+    muted: bool,
+    volumes: Vec<u16>,
+}
+
+struct SpiceRecordChannel {
+    stream_generation: u64,
+    sample_rate_hz: u32,
+    channels: u16,
+    gain: Arc<RwLock<AudioChannelGain>>,
+    _capture: PcmS16LeCapture,
+}
+
 pub(crate) struct SpiceSessionBridge {
     config: SpiceConnectConfig,
     encrypted: bool,
     negotiated: Option<NegotiatedCapabilities>,
     announced_connected: bool,
+    mouse_mode: Option<HelperMouseMode>,
     mouse_buttons_mask: u16,
     last_pointer: (u32, u32),
     display_topology_origins: HashMap<u8, (u32, u32)>,
@@ -367,19 +385,22 @@ pub(crate) struct SpiceSessionBridge {
     pending_upload_queue: VecDeque<QueuedSpiceUpload>,
     active_uploads: HashMap<u64, PendingSpiceUpload>,
     upload_batches: HashMap<String, SpiceUploadBatch>,
+    spice_req_tx: Option<TokioSender<HelperRequest>>,
     audio_playback: Option<PcmS16LePlayback>,
     audio_playback_format: Option<(u32, u16)>,
     audio_routing: Option<HostAudioRoutingBridge>,
     audio_muted: bool,
     audio_volumes: Vec<u16>,
+    audio_record: HashMap<u8, SpiceRecordChannel>,
+    audio_record_settings: HashMap<u8, AudioChannelGain>,
     ctrl_pressed: bool,
 }
 
 impl Drop for SpiceSessionBridge {
     fn drop(&mut self) {
-        if let Some(playback) = self.audio_playback.as_mut() {
-            playback.stop();
-        }
+        self.stop_audio_playback();
+        self.stop_audio_capture();
+        self.spice_req_tx = None;
     }
 }
 
@@ -395,6 +416,7 @@ impl SpiceSessionBridge {
             encrypted,
             negotiated: None,
             announced_connected: false,
+            mouse_mode: None,
             mouse_buttons_mask: 0,
             last_pointer: (0, 0),
             display_topology_origins: HashMap::new(),
@@ -409,11 +431,14 @@ impl SpiceSessionBridge {
             pending_upload_queue: VecDeque::new(),
             active_uploads: HashMap::new(),
             upload_batches: HashMap::new(),
+            spice_req_tx: None,
             audio_playback: None,
             audio_playback_format: None,
             audio_routing: None,
             audio_muted: false,
             audio_volumes: Vec::new(),
+            audio_record: HashMap::new(),
+            audio_record_settings: HashMap::new(),
             ctrl_pressed: false,
         }
     }
@@ -423,6 +448,11 @@ impl SpiceSessionBridge {
         bridge: Option<HostAudioRoutingBridge>,
     ) -> Self {
         self.audio_routing = bridge;
+        self
+    }
+
+    pub(crate) fn with_spice_request_tx(mut self, tx: TokioSender<HelperRequest>) -> Self {
+        self.spice_req_tx = Some(tx);
         self
     }
 
@@ -569,6 +599,87 @@ impl SpiceSessionBridge {
         }
     }
 
+    fn ensure_audio_capture(
+        &mut self,
+        channel_id: u8,
+        stream_generation: u64,
+        start_timestamp_ms: u32,
+        sample_rate_hz: u32,
+        channels: u16,
+    ) {
+        if !self.config.session_options.audio.capture || sample_rate_hz == 0 || channels == 0 {
+            return;
+        }
+        let format_unchanged = self.audio_record.get(&channel_id).is_some_and(|record| {
+            record.stream_generation == stream_generation
+                && record.sample_rate_hz == sample_rate_hz
+                && record.channels == channels
+        });
+        if format_unchanged {
+            return;
+        }
+        self.audio_record.remove(&channel_id);
+        let Some(request_tx) = self.spice_req_tx.clone() else {
+            return;
+        };
+        let gain = Arc::new(RwLock::new(
+            self.audio_record_settings
+                .get(&channel_id)
+                .cloned()
+                .unwrap_or_default(),
+        ));
+        let capture_gain = Arc::clone(&gain);
+        let capture_started_at = Instant::now();
+        let frames_per_packet = usize::try_from(sample_rate_hz / 100)
+            .unwrap_or(usize::MAX)
+            .max(1);
+        match PcmS16LeCapture::start(
+            sample_rate_hz,
+            channels,
+            frames_per_packet,
+            move |mut pcm_s16le| {
+                if let Ok(gain) = capture_gain.try_read() {
+                    if gain.muted {
+                        pcm_s16le.fill(0);
+                    } else {
+                        apply_spice_pcm_volume(
+                            &mut pcm_s16le,
+                            usize::from(channels),
+                            &gain.volumes,
+                        );
+                    }
+                }
+                let elapsed_ms =
+                    (capture_started_at.elapsed().as_millis() % (u128::from(u32::MAX) + 1)) as u32;
+                let _ = request_tx.try_send(HelperRequest::RecordData {
+                    channel_id,
+                    timestamp_ms: start_timestamp_ms.wrapping_add(elapsed_ms),
+                    pcm_s16le,
+                });
+            },
+        ) {
+            Ok(capture) => {
+                self.audio_record.insert(
+                    channel_id,
+                    SpiceRecordChannel {
+                        stream_generation,
+                        sample_rate_hz,
+                        channels,
+                        gain,
+                        _capture: capture,
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("[oxideterm:spice-audio] failed to start microphone capture: {error}");
+            }
+        }
+    }
+
+    fn stop_audio_capture(&mut self) {
+        self.audio_record.clear();
+    }
+
     pub(crate) fn handle_spice_event(
         &mut self,
         event: HelperEvent,
@@ -582,9 +693,14 @@ impl SpiceSessionBridge {
                     HelperStatus::Connected => RemoteDesktopSessionStatus::Connected,
                     HelperStatus::Closing | HelperStatus::Disconnected => {
                         self.stop_audio_playback();
+                        self.stop_audio_capture();
                         RemoteDesktopSessionStatus::Disconnected
                     }
-                    HelperStatus::Failed => RemoteDesktopSessionStatus::Failed,
+                    HelperStatus::Failed => {
+                        self.stop_audio_playback();
+                        self.stop_audio_capture();
+                        RemoteDesktopSessionStatus::Failed
+                    }
                 };
                 out_events.push(RemoteDesktopHelperEvent::Status {
                     status: mapped,
@@ -1048,13 +1164,31 @@ impl SpiceSessionBridge {
                 self.mounted_iso_channel = mounted_name.as_ref().map(|_| channel_id);
                 out_events.push(RemoteDesktopHelperEvent::SpiceIsoStateChanged { mounted_name });
             }
+            HelperEvent::MouseMode { mode } => {
+                self.mouse_mode = Some(mode);
+                let pointer_mode = match mode {
+                    HelperMouseMode::Server => RemoteDesktopPointerMode::Relative,
+                    HelperMouseMode::Client => RemoteDesktopPointerMode::Absolute,
+                };
+                out_events.push(RemoteDesktopHelperEvent::PointerMode { mode: pointer_mode });
+            }
             HelperEvent::PlaybackSettings {
-                volumes, muted, ..
+                channel_id,
+                volumes,
+                muted,
+                ..
             } => {
                 self.audio_muted = muted;
                 self.audio_volumes = volumes;
+                out_events.push(RemoteDesktopHelperEvent::AudioStatus {
+                    channel_id,
+                    playing: self.audio_playback.is_some(),
+                    muted: self.audio_muted,
+                    volumes: self.audio_volumes.clone(),
+                });
             }
             HelperEvent::PlaybackState {
+                channel_id,
                 state,
                 channels,
                 sample_rate_hz,
@@ -1064,9 +1198,21 @@ impl SpiceSessionBridge {
                     if let (Some(sample_rate_hz), Some(channels)) = (sample_rate_hz, channels) {
                         let _ = self.ensure_audio_playback(sample_rate_hz, channels);
                     }
+                    out_events.push(RemoteDesktopHelperEvent::AudioStatus {
+                        channel_id,
+                        playing: self.audio_playback.is_some(),
+                        muted: self.audio_muted,
+                        volumes: self.audio_volumes.clone(),
+                    });
                 }
                 HelperPlaybackStateKind::Stopped | HelperPlaybackStateKind::Closed => {
                     self.stop_audio_playback();
+                    out_events.push(RemoteDesktopHelperEvent::AudioStatus {
+                        channel_id,
+                        playing: false,
+                        muted: self.audio_muted,
+                        volumes: self.audio_volumes.clone(),
+                    });
                 }
                 HelperPlaybackStateKind::AwaitingMode => {}
             },
@@ -1088,6 +1234,52 @@ impl SpiceSessionBridge {
                     }
                 }
             }
+            HelperEvent::RecordSettings {
+                channel_id,
+                volumes,
+                muted,
+            } => {
+                let gain = AudioChannelGain { muted, volumes };
+                self.audio_record_settings.insert(channel_id, gain.clone());
+                if let Some(record) = self.audio_record.get(&channel_id)
+                    && let Ok(mut current) = record.gain.write()
+                {
+                    *current = gain;
+                }
+            }
+            HelperEvent::RecordState {
+                channel_id,
+                stream_generation,
+                state,
+                start_timestamp_ms,
+                channels,
+                sample_rate_hz,
+                ..
+            } => match state {
+                HelperRecordStateKind::StartRequested if self.config.session_options.audio.capture => {
+                    self.audio_record.remove(&channel_id);
+                    out_requests.push(HelperRequest::RecordBegin { channel_id });
+                }
+                HelperRecordStateKind::Recording if self.config.session_options.audio.capture => {
+                    if let (Some(start_timestamp_ms), Some(channels), Some(sample_rate_hz)) =
+                        (start_timestamp_ms, channels, sample_rate_hz)
+                        && let Ok(channels) = u16::try_from(channels)
+                        && channels > 0
+                    {
+                        self.ensure_audio_capture(
+                            channel_id,
+                            stream_generation,
+                            start_timestamp_ms,
+                            sample_rate_hz,
+                            channels,
+                        );
+                    }
+                }
+                HelperRecordStateKind::Stopped | HelperRecordStateKind::Closed => {
+                    self.audio_record.remove(&channel_id);
+                }
+                HelperRecordStateKind::StartRequested | HelperRecordStateKind::Recording => {}
+            },
             HelperEvent::Error { category, message } => {
                 // Only fatal session/transport/auth errors tear down the desktop;
                 // per-operation resource/unsupported/cancelled errors stay non-fatal.
@@ -1122,14 +1314,27 @@ impl SpiceSessionBridge {
         let mut out_events = Vec::new();
         match request {
             RemoteDesktopHelperRequest::MouseMove { x, y } if !self.config.read_only => {
-                self.last_pointer = (x, y);
-                let (local_x, local_y, display_id) = self.route_pointer(x, y);
-                out_requests.push(HelperRequest::PointerPosition {
-                    x: local_x,
-                    y: local_y,
-                    buttons: self.mouse_buttons_mask,
-                    display_id,
-                });
+                if self.mouse_mode != Some(HelperMouseMode::Server) {
+                    self.last_pointer = (x, y);
+                    let (local_x, local_y, display_id) = self.route_pointer(x, y);
+                    out_requests.push(HelperRequest::PointerPosition {
+                        x: local_x,
+                        y: local_y,
+                        buttons: self.mouse_buttons_mask,
+                        display_id,
+                    });
+                }
+            }
+            RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy } if !self.config.read_only => {
+                // Only server mouse mode accepts relative deltas; dropping them in
+                // client (absolute) mode avoids surfacing helper errors on every move.
+                if self.mouse_mode == Some(HelperMouseMode::Server) {
+                    out_requests.push(HelperRequest::PointerMotion {
+                        dx: dx.round() as i32,
+                        dy: dy.round() as i32,
+                        buttons: self.mouse_buttons_mask,
+                    });
+                }
             }
             RemoteDesktopHelperRequest::MouseButton { button, state } if !self.config.read_only => {
                 let (spice_btn, mask_bit) = match button {
@@ -2240,5 +2445,139 @@ mod tests {
                 HelperRequest::KeyCode { code: 0x1C, state: HelperKeyState::Released },
             ]
         ));
+    }
+
+    #[test]
+    fn mouse_mode_routes_relative_and_absolute_pointer_events() {
+        let cfg = SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("127.0.0.1", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 1280,
+                height: 720,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        };
+        let mut bridge = SpiceSessionBridge::new(cfg);
+
+        // Relative deltas are ignored before switching to server mouse mode.
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::RelativeMouseMove {
+            dx: 10.4,
+            dy: -4.6,
+        });
+        assert!(reqs.is_empty());
+
+        // Switching to server mode announces relative pointer mode and forwards deltas.
+        let (events, _) = bridge.handle_spice_event(HelperEvent::MouseMode {
+            mode: HelperMouseMode::Server,
+        });
+        assert!(matches!(
+            events.as_slice(),
+            [RemoteDesktopHelperEvent::PointerMode {
+                mode: RemoteDesktopPointerMode::Relative
+            }]
+        ));
+
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::MouseMove {
+            x: 100,
+            y: 200,
+        });
+        assert!(reqs.is_empty());
+
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::RelativeMouseMove {
+            dx: 10.4,
+            dy: -4.6,
+        });
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::PointerMotion {
+                dx: 10,
+                dy: -5,
+                buttons: 0
+            }]
+        ));
+
+        // Switching back to client mode announces absolute pointer mode and ignores deltas.
+        let (events, _) = bridge.handle_spice_event(HelperEvent::MouseMode {
+            mode: HelperMouseMode::Client,
+        });
+        assert!(matches!(
+            events.as_slice(),
+            [RemoteDesktopHelperEvent::PointerMode {
+                mode: RemoteDesktopPointerMode::Absolute
+            }]
+        ));
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::RelativeMouseMove {
+            dx: 3.0,
+            dy: 4.0,
+        });
+        assert!(reqs.is_empty());
+    }
+
+    #[test]
+    fn record_start_request_respects_audio_capture_option() {
+        let mut enabled_opts = RemoteDesktopSessionOptions::default();
+        enabled_opts.audio.capture = true;
+        let enabled_cfg = SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("127.0.0.1", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: enabled_opts,
+            initial_size: RemoteDesktopSize {
+                width: 1280,
+                height: 720,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        };
+        let connect_opts = build_connect_options(&enabled_cfg, None).unwrap();
+        assert!(connect_opts.subscriptions.record);
+
+        let mut bridge = SpiceSessionBridge::new(enabled_cfg);
+        let (_, reqs) = bridge.handle_spice_event(HelperEvent::RecordState {
+            connection_generation: 1,
+            channel_id: 2,
+            stream_generation: 1,
+            state: HelperRecordStateKind::StartRequested,
+            mode: None,
+            start_timestamp_ms: None,
+            channels: None,
+            sample_rate_hz: None,
+        });
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::RecordBegin { channel_id: 2 }]
+        ));
+
+        let disabled_cfg = SpiceConnectConfig {
+            endpoint: RemoteDesktopEndpoint::new("127.0.0.1", 5900),
+            transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
+            read_only: false,
+            session_options: RemoteDesktopSessionOptions::default(),
+            initial_size: RemoteDesktopSize {
+                width: 1280,
+                height: 720,
+            },
+            monitor_layout: RemoteDesktopMonitorLayout::default(),
+        };
+        let mut disabled_bridge = SpiceSessionBridge::new(disabled_cfg);
+        let (_, reqs) = disabled_bridge.handle_spice_event(HelperEvent::RecordState {
+            connection_generation: 1,
+            channel_id: 2,
+            stream_generation: 1,
+            state: HelperRecordStateKind::StartRequested,
+            mode: None,
+            start_timestamp_ms: None,
+            channels: None,
+            sample_rate_hz: None,
+        });
+        assert!(reqs.is_empty());
     }
 }

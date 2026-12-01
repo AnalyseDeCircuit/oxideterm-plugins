@@ -382,7 +382,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1123,6 +1123,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
+ "bitflags 2.13.2",
  "objc2",
 ]
 
@@ -1140,8 +1141,8 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "oxide-spice-client"
-version = "0.1.5"
-source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=5ce3dc2516ca609ba8d051b633b4137163a3434d#5ce3dc2516ca609ba8d051b633b4137163a3434d"
+version = "0.1.6"
+source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=e28582e1203ec6b9ad4208dd05475abc296462a1#e28582e1203ec6b9ad4208dd05475abc296462a1"
 dependencies = [
  "bytemuck",
  "oxide-spice-codecs",
@@ -1159,8 +1160,8 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-codecs"
-version = "0.1.5"
-source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=5ce3dc2516ca609ba8d051b633b4137163a3434d#5ce3dc2516ca609ba8d051b633b4137163a3434d"
+version = "0.1.6"
+source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=e28582e1203ec6b9ad4208dd05475abc296462a1#e28582e1203ec6b9ad4208dd05475abc296462a1"
 dependencies = [
  "jpeg-decoder",
  "lz4_flex",
@@ -1171,8 +1172,8 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-helper"
-version = "0.1.5"
-source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=5ce3dc2516ca609ba8d051b633b4137163a3434d#5ce3dc2516ca609ba8d051b633b4137163a3434d"
+version = "0.1.6"
+source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=e28582e1203ec6b9ad4208dd05475abc296462a1#e28582e1203ec6b9ad4208dd05475abc296462a1"
 dependencies = [
  "dav-server",
  "hyper",
@@ -1187,8 +1188,8 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-helper-protocol"
-version = "0.1.5"
-source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=5ce3dc2516ca609ba8d051b633b4137163a3434d#5ce3dc2516ca609ba8d051b633b4137163a3434d"
+version = "0.1.6"
+source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=e28582e1203ec6b9ad4208dd05475abc296462a1#e28582e1203ec6b9ad4208dd05475abc296462a1"
 dependencies = [
  "http",
  "oxide-spice-protocol",
@@ -1203,8 +1204,8 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-protocol"
-version = "0.1.5"
-source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=5ce3dc2516ca609ba8d051b633b4137163a3434d#5ce3dc2516ca609ba8d051b633b4137163a3434d"
+version = "0.1.6"
+source = "git+https://github.com/AnalyseDeCircuit/OxideSpice?rev=e28582e1203ec6b9ad4208dd05475abc296462a1#e28582e1203ec6b9ad4208dd05475abc296462a1"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1212,12 +1213,12 @@ dependencies = [
 [[package]]
 name = "oxideterm-atomic-file"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4130c6e8871d84b081e239262b7047c4c538b390#4130c6e8871d84b081e239262b7047c4c538b390"
 
 [[package]]
 name = "oxideterm-pcm-audio"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4130c6e8871d84b081e239262b7047c4c538b390#4130c6e8871d84b081e239262b7047c4c538b390"
 dependencies = [
  "block2",
  "cpal",
@@ -1230,7 +1231,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-desktop"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4130c6e8871d84b081e239262b7047c4c538b390#4130c6e8871d84b081e239262b7047c4c538b390"
 dependencies = [
  "base64",
  "oxideterm-atomic-file",
@@ -1496,7 +1497,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1811,7 +1812,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2136,7 +2137,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

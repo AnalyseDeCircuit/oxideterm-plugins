@@ -228,10 +228,12 @@ async fn run_bridge_session(
     writer: EventWriter,
 ) -> Result<(), String> {
     let connect_options = build_connect_options(&config, password.as_ref())?;
-    let mut bridge = SpiceSessionBridge::new(config).with_host_audio_routing(audio_routing);
-
     let (spice_req_tx, spice_req_rx) = mpsc::channel::<HelperRequest>(128);
     let (spice_evt_tx, mut spice_evt_rx) = mpsc::channel::<HelperEvent>(128);
+
+    let mut bridge = SpiceSessionBridge::new(config)
+        .with_host_audio_routing(audio_routing)
+        .with_spice_request_tx(spice_req_tx.clone());
 
     let helper_task = tokio::spawn(async move {
         oxide_spice_helper::run_in_process(spice_req_rx, spice_evt_tx).await
@@ -288,6 +290,9 @@ async fn run_bridge_session(
         }
     }
 
+    // Drop bridge before spice_req_tx so any active microphone capture thread
+    // stops and releases its cloned sender before waiting for helper_task.
+    drop(bridge);
     drop(spice_req_tx);
     let _ = helper_task.await;
     Ok(())

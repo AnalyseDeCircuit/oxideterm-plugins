@@ -30,7 +30,7 @@
         "clipboardData": true,
         "clipboardFiles": false,
         "audioPlayback": true,
-        "audioCapture": false,
+        "audioCapture": true,
         "multiMonitor": true,
         "resize": true,
         "cursor": true,
