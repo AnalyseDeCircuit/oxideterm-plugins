@@ -826,7 +826,7 @@
     {
       "id": "com.oxideterm.remote-desktop.vnc",
       "listedAt": "2026-10-05T15:46:16.000Z",
-      "latestReleaseAt": "2026-11-30T18:17:39Z",
+      "latestReleaseAt": "2026-12-01T10:16:18Z",
       "name": "VNC",
       "description": "VNC connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
       "author": "OxideTerm",
@@ -836,21 +836,21 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-11-30T18:17:39Z",
-      "version": "0.2.2",
+      "updatedAt": "2026-12-01T10:16:18Z",
+      "version": "0.2.3",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/01c6b14a821ce07979b8aedb5138eb12e67b34eebf15aaf4a00b1217a92d25b3.json",
-        "checksum": "sha256:01c6b14a821ce07979b8aedb5138eb12e67b34eebf15aaf4a00b1217a92d25b3",
-        "size": 13387
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/0d506b5d116c2d1cc087ffbd4762a2e0cdd2aae40c33fc1c93b9e1ff473a7688.json",
+        "checksum": "sha256:0d506b5d116c2d1cc087ffbd4762a2e0cdd2aae40c33fc1c93b9e1ff473a7688",
+        "size": 15542
       }
     },
     {
       "id": "com.oxideterm.remote-desktop.rdp",
       "listedAt": "2026-10-05T16:07:35.000Z",
-      "latestReleaseAt": "2026-11-30T18:17:18Z",
+      "latestReleaseAt": "2026-12-01T10:20:10Z",
       "name": "RDP",
       "description": "RDP connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
       "author": "OxideTerm",
@@ -860,15 +860,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-11-30T18:17:18Z",
-      "version": "0.3.2",
+      "updatedAt": "2026-12-01T10:20:10Z",
+      "version": "0.3.4",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/a15de153eeb2f2404d599894e9cc398e88934d69ac3ecc5c556e784c5bcb2fd0.json",
-        "checksum": "sha256:a15de153eeb2f2404d599894e9cc398e88934d69ac3ecc5c556e784c5bcb2fd0",
-        "size": 19850
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/9d9170fd25570d952b1aeac5c15451d955109b5e4e2118a0bebd4ac7b9dc608d.json",
+        "checksum": "sha256:9d9170fd25570d952b1aeac5c15451d955109b5e4e2118a0bebd4ac7b9dc608d",
+        "size": 24160
       }
     },
     {
@@ -1915,17 +1915,17 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-11-30T18:17:17Z",
+      "updatedAt": "2026-12-01T10:18:33Z",
       "listedAt": "2026-11-30T10:42:48.553Z",
-      "latestReleaseAt": "2026-11-30T18:17:17Z",
-      "version": "0.1.3",
+      "latestReleaseAt": "2026-12-01T10:18:33Z",
+      "version": "0.1.4",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/dbede84dd0cac17e24111b8bd7bf7ccdb7937f37b4af5cbf2f9a6e0051e71c02.json",
-        "checksum": "sha256:dbede84dd0cac17e24111b8bd7bf7ccdb7937f37b4af5cbf2f9a6e0051e71c02",
-        "size": 9130
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/ad75cb812f44de53df950a58365e88dd691484816f5d47a685392d6471354cf3.json",
+        "checksum": "sha256:ad75cb812f44de53df950a58365e88dd691484816f5d47a685392d6471354cf3",
+        "size": 11309
       }
     }
   ]
