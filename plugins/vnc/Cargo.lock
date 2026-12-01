@@ -1182,6 +1182,11 @@ dependencies = [
 [[package]]
 name = "oxideterm-atomic-file"
 version = "2.4.3"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
+
+[[package]]
+name = "oxideterm-atomic-file"
+version = "2.4.3"
 source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=879fbc28dacad0b4ca1d50edff35eadaefd2c2b8#879fbc28dacad0b4ca1d50edff35eadaefd2c2b8"
 
 [[package]]
@@ -1198,7 +1203,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-pcm-audio"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=21a41740494da84d1acc08ebc3ec49588cecc24e#21a41740494da84d1acc08ebc3ec49588cecc24e"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
 dependencies = [
  "block2",
  "cpal",
@@ -1211,10 +1216,10 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-desktop"
 version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=879fbc28dacad0b4ca1d50edff35eadaefd2c2b8#879fbc28dacad0b4ca1d50edff35eadaefd2c2b8"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
 dependencies = [
  "base64",
- "oxideterm-atomic-file",
+ "oxideterm-atomic-file 2.4.3 (git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143)",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1224,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",
@@ -1239,7 +1244,7 @@ dependencies = [
  "md-5",
  "native-tls",
  "openh264",
- "oxideterm-atomic-file",
+ "oxideterm-atomic-file 2.4.3 (git+https://github.com/AnalyseDeCircuit/oxideterm?rev=879fbc28dacad0b4ca1d50edff35eadaefd2c2b8)",
  "oxideterm-network-proxy",
  "oxideterm-pcm-audio",
  "oxideterm-remote-desktop",

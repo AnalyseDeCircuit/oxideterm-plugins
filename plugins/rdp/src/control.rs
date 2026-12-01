@@ -178,6 +178,7 @@ pub(super) fn forward_client_rdp_request(
         | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
         | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
         | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }
+        | RemoteDesktopHelperRequest::AudioRoutingReady { .. }
         | RemoteDesktopHelperRequest::ReleaseAllInputs => {}
     }
     Ok(())

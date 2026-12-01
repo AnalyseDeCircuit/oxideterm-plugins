@@ -58,7 +58,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     };
 
-    let (config, mut initial_password, needs_auth_challenge) = match first {
+    let (config, mut initial_password, needs_auth_challenge, host_audio_routing) = match first {
         RemoteDesktopHelperRequest::StartConnect {
             protocol,
             endpoint,
@@ -70,6 +70,7 @@ fn run() -> Result<(), String> {
             read_only,
             session_options,
             monitor_layout,
+            host_audio_routing,
             ..
         } => {
             if protocol != RemoteDesktopProtocol::Spice {
@@ -95,6 +96,7 @@ fn run() -> Result<(), String> {
                 },
                 None,
                 password_available,
+                host_audio_routing,
             )
         }
         RemoteDesktopHelperRequest::Connect {
@@ -127,6 +129,7 @@ fn run() -> Result<(), String> {
                     monitor_layout: Default::default(),
                 },
                 password,
+                false,
                 false,
             )
         }
@@ -167,11 +170,28 @@ fn run() -> Result<(), String> {
         }
     }
 
+    let audio_routing = host_audio_routing.then(|| {
+        let routing_writer = writer.clone();
+        oxideterm_pcm_audio::HostAudioRoutingBridge::new(move |active, generation| {
+            let _ = send_event(
+                &routing_writer,
+                &RemoteDesktopHelperEvent::AudioPlaybackState { active, generation },
+            );
+        })
+    });
+
     let (host_req_tx, mut host_req_rx) = mpsc::channel::<RemoteDesktopHelperRequest>(128);
+    let stdin_audio_routing = audio_routing.clone();
     let stdin_thread = std::thread::Builder::new()
         .name("oxideterm-spice-stdin".into())
         .spawn(move || {
             while let Ok(Some(req)) = read_request_line(&mut reader) {
+                if let RemoteDesktopHelperRequest::AudioRoutingReady { generation } = req {
+                    if let Some(bridge) = stdin_audio_routing.as_ref() {
+                        bridge.notify_ready(generation);
+                    }
+                    continue;
+                }
                 let is_close = matches!(req, RemoteDesktopHelperRequest::Close);
                 if host_req_tx.blocking_send(req).is_err() || is_close {
                     break;
@@ -183,6 +203,7 @@ fn run() -> Result<(), String> {
     let result = runtime.block_on(run_bridge_session(
         config,
         initial_password,
+        audio_routing,
         &mut host_req_rx,
         writer.clone(),
     ));
@@ -202,11 +223,12 @@ fn run() -> Result<(), String> {
 async fn run_bridge_session(
     config: SpiceConnectConfig,
     password: Option<RemoteDesktopSecret>,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
     host_req_rx: &mut mpsc::Receiver<RemoteDesktopHelperRequest>,
     writer: EventWriter,
 ) -> Result<(), String> {
     let connect_options = build_connect_options(&config, password.as_ref())?;
-    let mut bridge = SpiceSessionBridge::new(config);
+    let mut bridge = SpiceSessionBridge::new(config).with_host_audio_routing(audio_routing);
 
     let (spice_req_tx, spice_req_rx) = mpsc::channel::<HelperRequest>(128);
     let (spice_evt_tx, mut spice_evt_rx) = mpsc::channel::<HelperEvent>(128);

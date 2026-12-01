@@ -5,13 +5,14 @@ use super::*;
 
 pub(super) fn start_rdp_worker(
     config: RdpWorkerConfig,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
     writer: SharedEventWriter,
     request_rx: RdpRequestReceiver,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("oxideterm-rdp-session".to_string())
         .spawn(move || {
-            if let Err(error) = run_rdp_worker(config, writer.clone(), request_rx) {
+            if let Err(error) = run_rdp_worker(config, audio_routing, writer.clone(), request_rx) {
                 let _ = send_event(
                     &writer,
                     RemoteDesktopHelperEvent::ConnectionFailure {
@@ -26,6 +27,7 @@ pub(super) fn start_rdp_worker(
 
 pub(super) fn run_rdp_worker(
     mut config: RdpWorkerConfig,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
     writer: SharedEventWriter,
     request_rx: RdpRequestReceiver,
 ) -> Result<(), String> {
@@ -47,7 +49,8 @@ pub(super) fn run_rdp_worker(
             },
         )?;
 
-        let client = start_client_rdp_session(&config, request_rx.waker())?;
+        let client =
+            start_client_rdp_session(&config, audio_routing.clone(), request_rx.waker())?;
         let read_only = config.read_only;
         let exit = run_client_rdp_loop(
             &writer,
@@ -108,9 +111,11 @@ pub(super) fn run_rdp_worker(
 
 pub(super) fn start_client_rdp_session(
     config: &RdpWorkerConfig,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
     waker: Arc<RdpLoopWaker>,
 ) -> Result<ClientRdpSession, String> {
-    let client_config = build_client_rdp_config(config)?;
+    let mut client_config = build_client_rdp_config(config)?;
+    client_config.audio_routing = audio_routing;
     let (input_tx, input_rx) = tokio_mpsc::unbounded_channel();
     let client_input_tx = input_tx.clone();
     let (client_output_tx, client_output_rx) =

@@ -103,6 +103,7 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         graphics_epoch: config.graphics_epoch,
         session_options: config.session_options.clone(),
         monitor_layout: config.monitor_layout.clone(),
+        audio_routing: None,
     })
 }
 

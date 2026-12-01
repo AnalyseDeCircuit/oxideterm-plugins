@@ -2,7 +2,7 @@
 name = "oxideterm-rdp-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.3.4"
+version = "0.3.5"
 
 [features]
 default = []
@@ -20,8 +20,8 @@ ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b6
 ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8", features = ["reqwest"] }
 native-tls = { version = "0.2", features = ["vendored"] }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "21a41740494da84d1acc08ebc3ec49588cecc24e" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
 sha2 = "0.10"
 smallvec = "1"
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }

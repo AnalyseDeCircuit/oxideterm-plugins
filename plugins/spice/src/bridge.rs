@@ -13,7 +13,7 @@ use oxide_spice_helper_protocol::{
     HelperPlaybackStateKind, HelperRequest, HelperSecret, HelperStatus, HelperTransportSecurity,
     HelperVideoCodec,
 };
-use oxideterm_pcm_audio::PcmS16LePlayback;
+use oxideterm_pcm_audio::{HostAudioRoutingBridge, PcmS16LePlayback};
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus, RemoteDesktopClipboardData,
     RemoteDesktopClipboardFormat, RemoteDesktopCursorShape, RemoteDesktopEndpoint,
@@ -369,6 +369,7 @@ pub(crate) struct SpiceSessionBridge {
     upload_batches: HashMap<String, SpiceUploadBatch>,
     audio_playback: Option<PcmS16LePlayback>,
     audio_playback_format: Option<(u32, u16)>,
+    audio_routing: Option<HostAudioRoutingBridge>,
     audio_muted: bool,
     audio_volumes: Vec<u16>,
     ctrl_pressed: bool,
@@ -410,10 +411,19 @@ impl SpiceSessionBridge {
             upload_batches: HashMap::new(),
             audio_playback: None,
             audio_playback_format: None,
+            audio_routing: None,
             audio_muted: false,
             audio_volumes: Vec::new(),
             ctrl_pressed: false,
         }
+    }
+
+    pub(crate) fn with_host_audio_routing(
+        mut self,
+        bridge: Option<HostAudioRoutingBridge>,
+    ) -> Self {
+        self.audio_routing = bridge;
+        self
     }
 
     fn compute_display_layout(&self) -> (u32, u32, Vec<(u8, u32, u32, u32, u32)>) {
@@ -539,7 +549,10 @@ impl SpiceSessionBridge {
             if let Some(old) = self.audio_playback.as_mut() {
                 old.stop();
             }
-            self.audio_playback = Some(PcmS16LePlayback::new(sample_rate_hz, channels));
+            self.audio_playback = Some(
+                PcmS16LePlayback::new(sample_rate_hz, channels)
+                    .with_host_audio_routing(self.audio_routing.clone()),
+            );
             self.audio_playback_format = Some((sample_rate_hz, channels));
         }
         let playback = self.audio_playback.as_mut()?;

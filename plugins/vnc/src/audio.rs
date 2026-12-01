@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use oxideterm_pcm_audio::PcmS16LePlayback;
+use oxideterm_pcm_audio::{HostAudioRoutingBridge, PcmS16LePlayback};
 
 use super::*;
 
@@ -49,6 +49,14 @@ impl QemuAudioSession {
             server_streaming: false,
             playback: PcmS16LePlayback::new(QEMU_AUDIO_SAMPLE_RATE, u16::from(QEMU_AUDIO_CHANNELS)),
         }
+    }
+
+    pub(super) fn with_host_audio_routing(
+        mut self,
+        bridge: Option<HostAudioRoutingBridge>,
+    ) -> Self {
+        self.playback.set_host_audio_routing(bridge);
+        self
     }
 
     /// Records server support and enables the negotiated playback format once.

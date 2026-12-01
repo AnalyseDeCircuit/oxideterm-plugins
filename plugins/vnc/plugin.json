@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.remote-desktop.vnc",
   "name": "VNC",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "VNC connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",

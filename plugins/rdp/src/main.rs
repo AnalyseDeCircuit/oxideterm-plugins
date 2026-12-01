@@ -211,6 +211,7 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         read_only,
         session_options,
         monitor_layout,
+        host_audio_routing,
     } = first_request
     else {
         send_event(
@@ -234,6 +235,15 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         return Ok(());
     }
 
+    let audio_routing = host_audio_routing.then(|| {
+        let routing_writer = writer.clone();
+        oxideterm_pcm_audio::HostAudioRoutingBridge::new(move |active, generation| {
+            let _ = send_event(
+                &routing_writer,
+                RemoteDesktopHelperEvent::AudioPlaybackState { active, generation },
+            );
+        })
+    });
     let (request_tx, request_rx) = rdp_request_channel();
     let handle = start_rdp_worker(
         RdpWorkerConfig {
@@ -249,11 +259,18 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
             session_options,
             monitor_layout,
         },
+        audio_routing.clone(),
         writer,
         request_rx,
     );
 
     while let Some(request) = read_request_line(reader).map_err(|error| error.to_string())? {
+        if let RemoteDesktopHelperRequest::AudioRoutingReady { generation } = request {
+            if let Some(bridge) = audio_routing.as_ref() {
+                bridge.notify_ready(generation);
+            }
+            continue;
+        }
         let should_close = matches!(request, RemoteDesktopHelperRequest::Close);
         if request_tx.send(request).is_err() {
             break;
@@ -616,6 +633,7 @@ struct ClientRdpConfig {
     graphics_epoch: u64,
     session_options: RemoteDesktopSessionOptions,
     monitor_layout: RemoteDesktopMonitorLayout,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -159,9 +159,10 @@ impl VncConnection {
             generation,
             active_generation,
             session_state,
-            audio: Arc::new(Mutex::new(QemuAudioSession::new(
-                config.session_options.audio.playback,
-            ))),
+            audio: Arc::new(Mutex::new(
+                QemuAudioSession::new(config.session_options.audio.playback)
+                    .with_host_audio_routing(config.audio_routing.clone()),
+            )),
             clipboard: Arc::new(Mutex::new(VncClipboardSession::new(
                 config.session_options.clipboard.text,
                 config.session_options.clipboard.images,

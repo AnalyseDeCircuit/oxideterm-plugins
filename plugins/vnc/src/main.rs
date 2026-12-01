@@ -130,6 +130,7 @@ struct VncSessionConfig {
     monitor_layout: RemoteDesktopMonitorLayout,
     password_available: bool,
     username_available: bool,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
 }
 
 struct VncAuthentication {
@@ -354,6 +355,7 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         read_only,
         session_options,
         monitor_layout,
+        host_audio_routing,
     } = first_request
     else {
         send_event(
@@ -380,6 +382,15 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         return Ok(());
     }
 
+    let audio_routing = host_audio_routing.then(|| {
+        let routing_writer = writer.clone();
+        oxideterm_pcm_audio::HostAudioRoutingBridge::new(move |active, generation| {
+            let _ = send_event(
+                &routing_writer,
+                RemoteDesktopHelperEvent::AudioPlaybackState { active, generation },
+            );
+        })
+    });
     let session_config = VncSessionConfig {
         socks_proxy,
         endpoint,
@@ -390,6 +401,7 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         monitor_layout,
         password_available,
         username_available,
+        audio_routing: audio_routing.clone(),
     };
     let control = Arc::new(VncSessionControl::default());
     let (request_tx, request_rx) = std::sync::mpsc::sync_channel(128);
@@ -410,6 +422,11 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
 
     while let Some(request) = read_request_line(reader).map_err(|error| error.to_string())? {
         match request {
+            RemoteDesktopHelperRequest::AudioRoutingReady { generation } => {
+                if let Some(bridge) = audio_routing.as_ref() {
+                    bridge.notify_ready(generation);
+                }
+            }
             RemoteDesktopHelperRequest::Close => {
                 control.request_close();
                 break;

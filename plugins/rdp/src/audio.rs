@@ -8,7 +8,7 @@ use ironrdp::rdpsnd::{
     client::RdpsndClientHandler,
     pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat},
 };
-use oxideterm_pcm_audio::PcmS16LePlayback;
+use oxideterm_pcm_audio::{HostAudioRoutingBridge, PcmS16LePlayback};
 
 const PCM_CHANNELS: u16 = 2;
 const PCM_SAMPLE_RATE: u32 = 44_100;
@@ -42,7 +42,7 @@ pub(super) struct PcmRdpsndBackend {
 
 impl PcmRdpsndBackend {
     /// Creates a backend without opening the local device until audio arrives.
-    pub(super) fn new() -> Self {
+    pub(super) fn new(host_audio_routing: Option<HostAudioRoutingBridge>) -> Self {
         Self {
             formats: [AudioFormat {
                 format: WaveFormat::PCM,
@@ -53,7 +53,8 @@ impl PcmRdpsndBackend {
                 bits_per_sample: PCM_BITS_PER_SAMPLE,
                 data: None,
             }],
-            playback: PcmS16LePlayback::new(PCM_SAMPLE_RATE, PCM_CHANNELS),
+            playback: PcmS16LePlayback::new(PCM_SAMPLE_RATE, PCM_CHANNELS)
+                .with_host_audio_routing(host_audio_routing),
         }
     }
 

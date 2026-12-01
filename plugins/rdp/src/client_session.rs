@@ -201,6 +201,7 @@ pub(super) async fn connect_native_rdp(
         config.monitor_layout.clone(),
         config.shared_folder.as_deref(),
         config.shared_folder_writable,
+        config.audio_routing.clone(),
     )?;
     let should_upgrade = {
         let connect_begin = ironrdp_tokio::connect_begin(&mut framed, &mut connector);
@@ -397,6 +398,7 @@ pub(super) fn attach_client_virtual_channels(
     monitor_layout: RemoteDesktopMonitorLayout,
     shared_folder: Option<&std::path::Path>,
     shared_folder_writable: bool,
+    audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
 ) -> connector::ConnectorResult<(EgfxSessionBridge, Arc<Mutex<RdpDisplayState>>)> {
     let display = Arc::new(Mutex::new(
         RdpDisplayState::new(
@@ -454,7 +456,7 @@ pub(super) fn attach_client_virtual_channels(
     // RDPSND is session-owned so disabling playback omits both negotiation and
     // the local device thread.
     if session_options.audio.playback {
-        let audio_backend = PcmRdpsndBackend::new();
+        let audio_backend = PcmRdpsndBackend::new(audio_routing);
         connector.attach_static_channel(ironrdp::rdpsnd::client::Rdpsnd::new(Box::new(
             audio_backend,
         )));
@@ -524,6 +526,7 @@ mod monitor_layout_tests {
                 config.monitor_layout.clone(),
                 None,
                 false,
+                None,
             )
             .unwrap();
             let channel = connector
