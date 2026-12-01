@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-spice-helper"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "oxide-spice-helper",
  "oxide-spice-helper-protocol",
