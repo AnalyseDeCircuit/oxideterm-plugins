@@ -55,6 +55,15 @@ test("creation reads the host and ordinary updates inherit without consulting a 
   assert.deepEqual((await prepareManifest(mosh, empty, { hostRepository: host })).engines, { oxideterm: ">=2.2.2" });
   const fido = { ...acp, id: "com.example.fido", runtime: { kind: "helper", entry: "bin/helper" } };
   assert.deepEqual((await prepareManifest(fido, empty, { hostRepository: host })).engines, { oxideterm: ">=2.2.2" });
+  fs.writeFileSync(path.join(host, "Cargo.toml"), '[package]\nname = "oxideterm-gpui-app"\nversion = "2.5.0"\nedition = "2021"\n');
+  const et = {
+    ...acp,
+    id: "com.example.et",
+    runtime: { kind: "helper", entry: "bin/oxideterm-et-helper" },
+    contributes: { helper: { feature: "terminal-transport", protocol: "oxideterm-et", protocolVersion: 1 } },
+  };
+  assert.deepEqual((await prepareManifest(et, empty, { hostRepository: host })).engines, { oxideterm: ">2.5.0" });
+  await assert.rejects(prepareManifest({ ...et, engines: { oxideterm: ">=2.5.0" } }, empty), /Eternal Terminal helpers require/);
   fs.writeFileSync(path.join(host, "Cargo.toml"), '[package]\nname = "oxideterm-gpui-app"\nversion = "2.2.2"\nedition = "2021"\n');
   const backgrounds = {id: 'com.example.backgrounds', name: 'Backgrounds', version: '1.0.0', contributes: {backgrounds: ['assets/dawn.mp4']}};
   const preparedBackgrounds = await prepareManifest(backgrounds, empty, {hostRepository: host});

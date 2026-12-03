@@ -1,0 +1,15 @@
+# Local operating-system and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Rust build outputs
+/target/
+
+# Plugin packages
+/dist/
+
+# Local environment files
+.env
+.env.*
+!.env.example

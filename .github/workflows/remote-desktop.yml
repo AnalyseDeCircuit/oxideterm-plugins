@@ -2,7 +2,7 @@ name: Build remote connection plugins
 
 on:
   push:
-    tags: ['rdp-v*', 'vnc-v*', 'mosh-v*', 'spice-v*']
+    tags: ['rdp-v*', 'vnc-v*', 'mosh-v*', 'spice-v*', 'et-v*']
   workflow_dispatch:
     inputs:
       plugin:
@@ -10,7 +10,7 @@ on:
         type: choice
         required: true
         default: rdp
-        options: [rdp, vnc, mosh, spice, all]
+        options: [rdp, vnc, mosh, spice, et, all]
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: ${{ fromJSON(startsWith(github.ref, 'refs/tags/rdp-v') && '["rdp"]' || startsWith(github.ref, 'refs/tags/vnc-v') && '["vnc"]' || startsWith(github.ref, 'refs/tags/mosh-v') && '["mosh"]' || startsWith(github.ref, 'refs/tags/spice-v') && '["spice"]' || inputs.plugin == 'rdp' && '["rdp"]' || inputs.plugin == 'vnc' && '["vnc"]' || inputs.plugin == 'mosh' && '["mosh"]' || inputs.plugin == 'spice' && '["spice"]' || '["rdp","vnc","mosh","spice"]') }}
+        plugin: ${{ fromJSON(startsWith(github.ref, 'refs/tags/rdp-v') && '["rdp"]' || startsWith(github.ref, 'refs/tags/vnc-v') && '["vnc"]' || startsWith(github.ref, 'refs/tags/mosh-v') && '["mosh"]' || startsWith(github.ref, 'refs/tags/spice-v') && '["spice"]' || startsWith(github.ref, 'refs/tags/et-v') && '["et"]' || inputs.plugin == 'rdp' && '["rdp"]' || inputs.plugin == 'vnc' && '["vnc"]' || inputs.plugin == 'mosh' && '["mosh"]' || inputs.plugin == 'spice' && '["spice"]' || inputs.plugin == 'et' && '["et"]' || '["rdp","vnc","mosh","spice","et"]') }}
         platform:
           - { os: macos-15, arch: arm64, target: aarch64-apple-darwin }
           - { os: macos-15-intel, arch: x64, target: x86_64-apple-darwin }
@@ -64,6 +64,8 @@ jobs:
         run: |
           if [ "${{ matrix.plugin }}" = "mosh" ]; then
             node scripts/verify-mosh.mjs
+          elif [ "${{ matrix.plugin }}" = "et" ]; then
+            node scripts/verify-et.mjs
           else
             node scripts/verify-remote-desktop.mjs ${{ matrix.plugin }}
           fi

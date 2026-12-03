@@ -5,7 +5,7 @@ import { zipSync, strToU8 } from 'fflate';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
-if (!['rdp', 'vnc', 'mosh', 'spice'].includes(plugin)) throw new Error('Choose rdp, vnc, mosh or spice');
+if (!['rdp', 'vnc', 'mosh', 'spice', 'et'].includes(plugin)) throw new Error('Choose rdp, vnc, mosh, spice or et');
 const root = path.join(repository, 'plugins', plugin);
 const target = {
   'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin',

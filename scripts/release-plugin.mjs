@@ -48,6 +48,9 @@ function hostRequirement(manifest, version) {
   if (manifest.runtime?.kind === "language" && semver.lte(version, "2.2.0")) return ">2.2.0";
   if (manifest.runtime?.kind === "acp" && semver.lte(version, "2.2.1")) return ">2.2.1";
   if (manifest.runtime?.kind === "remote-desktop" && semver.lte(version, "2.2.1")) return ">2.2.1";
+  if (manifest.contributes?.helper?.feature === "terminal-transport"
+    && manifest.contributes?.helper?.protocol === "oxideterm-et"
+    && semver.lte(version, "2.5.0")) return ">2.5.0";
   if (manifest.runtime?.kind === "terminal-transport" && semver.lte(version, "2.2.1")) return ">=2.2.2";
   if (manifest.runtime?.kind === "helper" && semver.lte(version, "2.2.1")) return ">=2.2.2";
   return ">=" + version;
@@ -116,6 +119,11 @@ function validateLanguageHost(manifest, engines) {
   if (language && Object.keys(language).some(key => key !== 'id')
     && semver.intersects(engines.oxideterm.replaceAll(',', ' '), '<2.2.2')) {
     throw new Error('Dynamic language declarations require OxideTerm >=2.2.2; prepare with --requires-current-app or --host-range');
+  }
+  if (manifest.contributes?.helper?.feature === 'terminal-transport'
+    && manifest.contributes?.helper?.protocol === 'oxideterm-et'
+    && semver.intersects(engines.oxideterm.replaceAll(',', ' '), '<=2.5.0')) {
+    throw new Error('Eternal Terminal helpers require a host newer than 2.5.0; prepare with --requires-current-app or --host-range');
   }
 }
 
@@ -193,7 +201,8 @@ export function recordRelease(catalog, manifest, releaseUrl, packageArguments) {
       plugin.tags = ["acp"];
     } else if (manifest.runtime?.kind === "remote-desktop") {
       plugin.tags = ["remote-connections"];
-    } else if (manifest.runtime?.kind === "terminal-transport") {
+    } else if (manifest.runtime?.kind === "terminal-transport"
+      || manifest.contributes?.helper?.feature === "terminal-transport") {
       plugin.tags = ["remote-connections"];
     } else if (manifest.contributes?.filePreviews?.length) {
       plugin.tags = ["preview"];
