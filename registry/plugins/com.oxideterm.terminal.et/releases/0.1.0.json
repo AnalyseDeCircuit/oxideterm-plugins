@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.1.0",
+    "engines": {
+      "oxideterm": ">2.5.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-apple-darwin.zip",
+        "checksum": "sha256:4dea6bbf7c920c09353766766532b5327bb2ad52e77ba2d0d3c53146676eefe6",
+        "size": 762252
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-apple-darwin.zip",
+        "checksum": "sha256:f797b0bd95ef83912b5220ecb04490a6d3effb2df5e8113ab94348af9e5d898a",
+        "size": 795887
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ffd7a82fb5a6ec1c0ec9774f00bd8d64e67d963f726877a100e8afe17ebf088d",
+        "size": 832857
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:76813ea8f5d535f62ad81aae18608d88b8c1d1049957ef738ceb1671df9bc038",
+        "size": 800021
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:21d933f5b234b281e119101a94fd6eacf2806163aaf03c1f6b9670db5d3512d5",
+        "size": 624157
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:bd0e8d30c0a0929da80a38fa733e770989e95b938e7fc9a7fcdf99b2965623e5",
+        "size": 558819
+      }
+    ]
+  },
+  "publishedAt": "2026-12-03T17:01:23Z"
+}

@@ -1927,6 +1927,29 @@
         "checksum": "sha256:1192700c8fb7251c712fa2fa2e8171aab7eab22dbb0820098061f00e293d6bea",
         "size": 15667
       }
+    },
+    {
+      "id": "com.oxideterm.terminal.et",
+      "name": "Eternal Terminal",
+      "description": "Persistent Eternal Terminal connections with automatic IP-roaming reconnection, full scrollback, tmux -CC, and port forwarding.",
+      "author": "OxideTerm",
+      "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/et",
+      "license": "GPL-3.0-only",
+      "tags": [
+        "remote-connections"
+      ],
+      "updatedAt": "2026-12-03T17:01:23Z",
+      "listedAt": "2026-12-03T17:01:47.253Z",
+      "latestReleaseAt": "2026-12-03T17:01:23Z",
+      "version": "0.1.0",
+      "engines": {
+        "oxideterm": ">2.5.0"
+      },
+      "history": {
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.terminal.et/ffb804f98b6199349432a2b8285301ce5404781104cc20f2a1cf1a7370f76cad.json",
+        "checksum": "sha256:ffb804f98b6199349432a2b8285301ce5404781104cc20f2a1cf1a7370f76cad",
+        "size": 4678
+      }
     }
   ]
 }
