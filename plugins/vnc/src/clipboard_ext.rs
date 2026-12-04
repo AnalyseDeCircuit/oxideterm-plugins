@@ -3,10 +3,10 @@
 
 use std::{
     fmt,
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read},
 };
 
-use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use ironrdp_cliprdr_format::bitmap::{dibv5_to_png, png_to_cf_dibv5};
 use oxideterm_remote_desktop::{
     RemoteDesktopClipboardData, RemoteDesktopClipboardFormat, RemoteDesktopHelperEvent,
@@ -513,10 +513,31 @@ impl VncClipboardSession {
                 .map(|message| vec![message]);
         }
         if capabilities.supports_action(ExtendedClipboardAction::Provide) {
-            return extended_clipboard_provide_message(formats, content)
-                .map(|message| vec![message]);
+            let unsolicited_formats = self.unsolicited_provide_formats(capabilities, content);
+            if unsolicited_formats != 0 {
+                return extended_clipboard_provide_message(unsolicited_formats, content)
+                    .map(|message| vec![message]);
+            }
         }
         Ok(Vec::new())
+    }
+
+    fn unsolicited_provide_formats(
+        &self,
+        capabilities: &ExtendedClipboardCapabilities,
+        content: &ExtendedClipboardContent,
+    ) -> u32 {
+        ExtendedClipboardFormat::ALL
+            .into_iter()
+            .filter(|format| capabilities.supports_format(*format))
+            .filter(|format| {
+                let max_size = capabilities.maximum_unsolicited_sizes[format.index()] as usize;
+                max_size > 0
+                    && content
+                        .bytes(*format)
+                        .is_some_and(|bytes| bytes.len() <= max_size)
+            })
+            .fold(0, |formats, format| formats | format.flag())
     }
 
     fn outgoing_formats(&self, content: &ExtendedClipboardContent) -> u32 {
@@ -625,13 +646,7 @@ pub(super) fn extended_clipboard_provide_message(
         uncompressed.extend_from_slice(&bytes);
     }
 
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(&uncompressed)
-        .map_err(|error| format!("VNC Extended Clipboard compression failed: {error}"))?;
-    let compressed = encoder
-        .finish()
-        .map_err(|error| format!("VNC Extended Clipboard compression failed: {error}"))?;
+    let compressed = compress_extended_clipboard_payload(&uncompressed)?;
     let total_size = compressed
         .len()
         .checked_add(4)
@@ -751,13 +766,7 @@ fn parse_extended_clipboard_provide(
     }
     ensure_clipboard_size(bytes.len())?;
 
-    let decoder = ZlibDecoder::new(Cursor::new(bytes));
-    let mut limited = decoder.take((MAX_VNC_CLIPBOARD_BYTES + 1) as u64);
-    let mut uncompressed = Vec::new();
-    limited
-        .read_to_end(&mut uncompressed)
-        .map_err(|error| format!("VNC Extended Clipboard decompression failed: {error}"))?;
-    ensure_clipboard_size(uncompressed.len())?;
+    let uncompressed = decompress_extended_clipboard_payload(bytes)?;
 
     let mut content = ExtendedClipboardContent::empty();
     let mut offset = 0usize;
@@ -794,6 +803,102 @@ fn require_empty_clipboard_action_body(bytes: &[u8]) -> Result<(), String> {
     } else {
         Err("VNC Extended Clipboard action contains unexpected data.".to_string())
     }
+}
+
+fn compress_extended_clipboard_payload(uncompressed: &[u8]) -> Result<Vec<u8>, String> {
+    // Flush with Z_SYNC_FLUSH (matching TigerVNC's ZlibOutStream::flush() and
+    // libvncclient) instead of Z_FINISH. Older servers including libvncserver
+    // <= 0.9.14, UltraVNC, and TigerVNC <= 1.10 require inflate() to return
+    // Z_OK rather than Z_STREAM_END and drop the client otherwise.
+    let mut compressor = Compress::new(Compression::default(), true);
+    let mut compressed = Vec::with_capacity(uncompressed.len().min(64 * 1024) + 32);
+    let mut input_offset = 0usize;
+    let mut chunk = [0u8; 4096];
+
+    loop {
+        let before_in = compressor.total_in();
+        let before_out = compressor.total_out();
+        let status = compressor
+            .compress(
+                &uncompressed[input_offset..],
+                &mut chunk,
+                FlushCompress::Sync,
+            )
+            .map_err(|error| format!("VNC Extended Clipboard compression failed: {error}"))?;
+        let consumed = (compressor.total_in() - before_in) as usize;
+        let produced = (compressor.total_out() - before_out) as usize;
+        input_offset += consumed;
+        if produced > 0 {
+            let next_len = compressed
+                .len()
+                .checked_add(produced)
+                .ok_or_else(|| "VNC Extended Clipboard compressed size overflowed.".to_string())?;
+            ensure_clipboard_size(next_len)?;
+            compressed.extend_from_slice(&chunk[..produced]);
+        }
+        if input_offset == uncompressed.len() && produced < chunk.len() {
+            if matches!(status, Status::Ok | Status::StreamEnd | Status::BufError) {
+                break;
+            }
+        }
+        if consumed == 0 && produced == 0 {
+            return Err("VNC Extended Clipboard compression made no progress.".to_string());
+        }
+    }
+
+    Ok(compressed)
+}
+
+fn decompress_extended_clipboard_payload(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() {
+        return Err("VNC Extended Clipboard compressed payload is empty.".to_string());
+    }
+    // Accept both Z_SYNC_FLUSH-terminated streams (TigerVNC, libvncclient) and
+    // Z_FINISH-terminated streams (libvncserver, QEMU, RealVNC) within the
+    // 20 MiB decompressed budget.
+    let mut decompressor = Decompress::new(true);
+    let mut uncompressed = Vec::new();
+    let mut input_offset = 0usize;
+    let mut chunk = [0u8; 4096];
+
+    loop {
+        let before_in = decompressor.total_in();
+        let before_out = decompressor.total_out();
+        let status = decompressor
+            .decompress(&bytes[input_offset..], &mut chunk, FlushDecompress::Sync)
+            .map_err(|error| format!("VNC Extended Clipboard decompression failed: {error}"))?;
+        let consumed = (decompressor.total_in() - before_in) as usize;
+        let produced = (decompressor.total_out() - before_out) as usize;
+        input_offset += consumed;
+        if produced > 0 {
+            let next_len = uncompressed.len().checked_add(produced).ok_or_else(|| {
+                "VNC Extended Clipboard decompressed size overflowed.".to_string()
+            })?;
+            ensure_clipboard_size(next_len)?;
+            uncompressed.extend_from_slice(&chunk[..produced]);
+        }
+        match status {
+            Status::StreamEnd => break,
+            Status::Ok => {
+                if input_offset == bytes.len() && produced == 0 {
+                    break;
+                }
+            }
+            Status::BufError => {
+                if input_offset == bytes.len() && produced == 0 {
+                    break;
+                }
+                if consumed == 0 && produced == 0 {
+                    return Err(
+                        "VNC Extended Clipboard decompression stalled before stream end."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(uncompressed)
 }
 
 fn extended_client_cut_text_message(payload: &[u8]) -> Result<Vec<u8>, String> {
@@ -923,6 +1028,104 @@ mod tests {
         );
 
         assert!(session.set_local_data(&data).unwrap().is_empty());
+    }
+
+    #[test]
+    fn extended_clipboard_provide_uses_sync_flush_for_libvncserver_compatibility() {
+        let content = ExtendedClipboardContent {
+            text: Some("hello from oxideterm\nsecond line".to_string()),
+            rtf: None,
+            html: None,
+            dib_v5: None,
+        };
+        let message = extended_clipboard_provide_message(CLIPBOARD_FORMAT_TEXT, &content).unwrap();
+        let compressed = &message[12..];
+        assert!(
+            compressed.ends_with(&[0x00, 0x00, 0xff, 0xff]),
+            "provide payload must end with a Z_SYNC_FLUSH marker"
+        );
+
+        // Mirror libvncserver 0.9.14's exact two-call inflate(&stream, Z_NO_FLUSH)
+        // loop, which disconnects on Z_STREAM_END.
+        let mut decompressor = Decompress::new(true);
+        let mut size_buf = [0u8; 4];
+        let status_size = decompressor
+            .decompress(compressed, &mut size_buf, FlushDecompress::None)
+            .unwrap();
+        assert_eq!(status_size, Status::Ok);
+        let size = u32::from_be_bytes(size_buf) as usize;
+        let consumed = decompressor.total_in() as usize;
+
+        let mut text_buf = vec![0u8; size];
+        let status_text = decompressor
+            .decompress(
+                &compressed[consumed..],
+                &mut text_buf,
+                FlushDecompress::None,
+            )
+            .unwrap();
+        assert_eq!(status_text, Status::Ok);
+        assert_eq!(text_buf, b"hello from oxideterm\r\nsecond line\0");
+    }
+
+    #[test]
+    fn extended_clipboard_provide_decodes_finish_terminated_zlib_streams() {
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Compression::default());
+        let text = b"from libvncserver\r\n\0";
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        raw.extend_from_slice(text);
+        std::io::Write::write_all(&mut encoder, &raw).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let mut payload = Vec::with_capacity(4 + compressed.len());
+        payload
+            .extend_from_slice(&(CLIPBOARD_ACTION_PROVIDE | CLIPBOARD_FORMAT_TEXT).to_be_bytes());
+        payload.extend_from_slice(&compressed);
+        let message = extended_client_cut_text_message(&payload).unwrap();
+        let mut server_payload = server_payload_from_client_message(&message);
+        let parsed = read_server_cut_text(&mut server_payload).unwrap();
+        let VncClipboardMessage::Extended(ExtendedClipboardMessage::Provide(content)) = parsed
+        else {
+            panic!("expected Extended Clipboard provide");
+        };
+        assert_eq!(content.text.as_deref(), Some("from libvncserver\n"));
+    }
+
+    #[test]
+    fn unsolicited_provide_respects_server_maximum_unsolicited_size() {
+        let mut session = VncClipboardSession::new(true, false);
+        let server_caps = ExtendedClipboardCapabilities {
+            formats: CLIPBOARD_FORMAT_TEXT,
+            actions: CLIPBOARD_ACTION_REQUEST | CLIPBOARD_ACTION_PEEK | CLIPBOARD_ACTION_PROVIDE,
+            maximum_unsolicited_sizes: [8, 0, 0, 0],
+        };
+        session
+            .observe_server_message(VncClipboardMessage::Extended(
+                ExtendedClipboardMessage::Caps(server_caps),
+            ))
+            .unwrap();
+
+        // "1234567\0" = 8 bytes fits within the 8-byte unsolicited limit.
+        let small = session.set_local_text("1234567".to_string()).unwrap();
+        assert_eq!(small.len(), 1);
+
+        // "12345678\0" = 9 bytes exceeds the 8-byte unsolicited limit.
+        let oversized = session.set_local_text("12345678".to_string()).unwrap();
+        assert!(oversized.is_empty());
+
+        // A zero limit disables unsolicited provide altogether.
+        let zero_caps = ExtendedClipboardCapabilities {
+            formats: CLIPBOARD_FORMAT_TEXT,
+            actions: CLIPBOARD_ACTION_REQUEST | CLIPBOARD_ACTION_PEEK | CLIPBOARD_ACTION_PROVIDE,
+            maximum_unsolicited_sizes: [0; 4],
+        };
+        session
+            .observe_server_message(VncClipboardMessage::Extended(
+                ExtendedClipboardMessage::Caps(zero_caps),
+            ))
+            .unwrap();
+        assert!(session.set_local_text("hi".to_string()).unwrap().is_empty());
     }
 
     #[test]

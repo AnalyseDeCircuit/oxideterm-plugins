@@ -126,6 +126,7 @@ struct VncSessionConfig {
     transport_endpoint: Option<RemoteDesktopEndpoint>,
     read_only: bool,
     session_options: RemoteDesktopSessionOptions,
+    disable_extended_clipboard: bool,
     initial_size: RemoteDesktopSize,
     monitor_layout: RemoteDesktopMonitorLayout,
     password_available: bool,
@@ -335,10 +336,42 @@ fn run() -> Result<(), String> {
     run_real_vnc_stdio(&mut reader)
 }
 
+fn extract_disable_extended_clipboard(line: &str) -> bool {
+    // Parse forward-compatible sessionOptions.vnc.disableExtendedClipboard
+    // directly from the JSON envelope so the helper honors the host toggle
+    // regardless of the pinned oxideterm-remote-desktop commit.
+    serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/sessionOptions/vnc/disableExtendedClipboard")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
+fn read_initial_request_line(
+    reader: &mut impl BufRead,
+) -> Result<Option<(RemoteDesktopHelperRequest, bool)>, String> {
+    let mut raw_line = Zeroizing::new(String::new());
+    if reader
+        .read_line(&mut raw_line)
+        .map_err(|error| format!("remote desktop helper line read failed: {error}"))?
+        == 0
+    {
+        return Ok(None);
+    }
+    let disable_extended_clipboard = extract_disable_extended_clipboard(&raw_line);
+    let mut cursor = io::Cursor::new(raw_line.as_bytes());
+    let request = read_request_line(&mut cursor).map_err(|error| error.to_string())?;
+    Ok(request.map(|request| (request, disable_extended_clipboard)))
+}
+
 fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
     let writer = SharedEventWriter::stdio();
     let diagnostics = VncDiagnostics::from_env();
-    let Some(first_request) = read_request_line(reader).map_err(|error| error.to_string())? else {
+    let Some((first_request, disable_extended_clipboard)) = read_initial_request_line(reader)?
+    else {
         return Ok(());
     };
     let RemoteDesktopHelperRequest::StartConnect {
@@ -397,6 +430,7 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         transport_endpoint,
         read_only,
         session_options,
+        disable_extended_clipboard,
         initial_size: size,
         monitor_layout,
         password_available,

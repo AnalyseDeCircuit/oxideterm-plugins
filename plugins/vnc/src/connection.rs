@@ -80,8 +80,11 @@ impl VncConnection {
         diagnostics.log(format!("server_init framebuffer={width}x{height}"));
         let depth = config.session_options.vnc.depth;
         write_pixel_format(&mut transport, depth)?;
+        let extended_clipboard_enabled = !config.disable_extended_clipboard
+            && (config.session_options.clipboard.text || config.session_options.clipboard.images);
         let encoding_preferences =
-            VncEncodingPreferences::from_options(config.session_options.vnc.clone());
+            VncEncodingPreferences::from_options(config.session_options.vnc.clone())
+                .with_extended_clipboard(extended_clipboard_enabled);
         let h264 = match VncH264State::from_env() {
             Ok(h264) => h264,
             Err(error) => {
@@ -165,7 +168,7 @@ impl VncConnection {
             )),
             clipboard: Arc::new(Mutex::new(VncClipboardSession::new(
                 config.session_options.clipboard.text,
-                config.session_options.clipboard.images,
+                !config.disable_extended_clipboard && config.session_options.clipboard.images,
             ))),
             vendor_files: Arc::new(Mutex::new(VncVendorFileSession::new(file_capabilities))),
             capabilities,

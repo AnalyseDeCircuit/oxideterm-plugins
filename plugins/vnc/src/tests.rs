@@ -1281,6 +1281,12 @@ fn baseline_clipboard_uses_utf8_or_latin1_decode_fallback() {
         client_cut_text_message("café").unwrap(),
         vec![6, 0, 0, 0, 0, 0, 0, 4, b'c', b'a', b'f', 0xe9]
     );
+    assert!(extract_disable_extended_clipboard(
+        r#"{"type":"startConnect","sessionOptions":{"vnc":{"disableExtendedClipboard":true}}}"#,
+    ));
+    assert!(!extract_disable_extended_clipboard(
+        r#"{"type":"startConnect","sessionOptions":{"vnc":{}}}"#,
+    ));
 }
 
 #[test]

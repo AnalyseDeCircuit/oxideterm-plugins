@@ -50,6 +50,7 @@ pub(super) struct VncEncodingPreferences {
     pub(super) image_quality_level: u8,
     pub(super) compression_level: u8,
     pub(super) depth: super::VncDepth,
+    pub(super) extended_clipboard: bool,
 }
 
 impl VncEncodingPreferences {
@@ -75,7 +76,13 @@ impl VncEncodingPreferences {
             image_quality_level,
             compression_level,
             depth: options.depth,
+            extended_clipboard: true,
         }
+    }
+
+    pub(super) fn with_extended_clipboard(mut self, enabled: bool) -> Self {
+        self.extended_clipboard = enabled;
+        self
     }
 }
 
@@ -112,7 +119,6 @@ pub(super) fn advertised_vnc_encodings(
         VNC_ENCODING_LAST_RECT,
         VNC_ENCODING_FENCE,
         VNC_ENCODING_CONTINUOUS_UPDATES,
-        VNC_ENCODING_EXTENDED_CLIPBOARD,
         VNC_ENCODING_SUPPORTED_MESSAGES,
         VNC_ENCODING_FT_PROTOCOL_VERSION,
         VNC_ENCODING_QEMU_AUDIO,
@@ -123,6 +129,9 @@ pub(super) fn advertised_vnc_encodings(
         VNC_ENCODING_CURSOR,
         VNC_ENCODING_X_CURSOR,
     ]);
+    if preferences.extended_clipboard {
+        encodings.push(VNC_ENCODING_EXTENDED_CLIPBOARD);
+    }
     if preferences.depth != super::VncDepth::Full {
         encodings.retain(|id| {
             !matches!(
@@ -183,5 +192,12 @@ mod tests {
 
         assert!(encodings.contains(&-23));
         assert!(encodings.contains(&-254));
+        assert!(encodings.contains(&VNC_ENCODING_EXTENDED_CLIPBOARD));
+
+        let without_clipboard = advertised_vnc_encodings(
+            VncEncodingPreferences::default().with_extended_clipboard(false),
+            false,
+        );
+        assert!(!without_clipboard.contains(&VNC_ENCODING_EXTENDED_CLIPBOARD));
     }
 }

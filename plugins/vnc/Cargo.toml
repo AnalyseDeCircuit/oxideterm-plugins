@@ -2,7 +2,7 @@
 name = "oxideterm-vnc-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.2.5"
+version = "0.2.6"
 
 [dependencies]
 oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8", default-features = false }
@@ -28,6 +28,7 @@ oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", r
 oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
 rsasl = { version = "2.3.1", default-features = false, features = ["config_builder", "plain", "provider", "scram-sha-1", "scram-sha-2", "std"] }
 sha2 = "0.10"
+serde_json = "1"
 tempfile = "3"
 uuid = { version = "1.23", features = ["v4", "v5", "v7", "serde"] }
 zeroize = { version = "1.8", features = ["serde"] }

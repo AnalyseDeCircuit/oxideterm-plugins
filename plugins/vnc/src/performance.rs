@@ -560,12 +560,12 @@ impl VncAdaptiveQuality {
             1 => VncEncodingPreferences {
                 image_quality_level: self.base.image_quality_level.min(4),
                 compression_level: self.base.compression_level.max(7),
-                depth: self.base.depth,
+                ..self.base
             },
             _ => VncEncodingPreferences {
                 image_quality_level: self.base.image_quality_level.min(1),
                 compression_level: 9,
-                depth: self.base.depth,
+                ..self.base
             },
         }
     }

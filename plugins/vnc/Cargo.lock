@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",
@@ -1251,6 +1251,7 @@ dependencies = [
  "rand_core 0.6.4",
  "rsa",
  "rsasl",
+ "serde_json",
  "sha1",
  "sha2",
  "tempfile",
