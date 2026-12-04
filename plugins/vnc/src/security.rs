@@ -184,81 +184,154 @@ pub(super) fn connect_vnc_security_preflight(
             "An SSH gateway cannot be combined with a VNC repeater or reverse listener.",
         ));
     }
-    let dial = |dest: &RemoteDesktopEndpoint| match socks_proxy {
-        Some(proxy) => connect_vnc_socks(dest, proxy, &canceled),
-        None => connect_vnc_tcp(dest, canceled.clone()),
+    let dial = |dest: &RemoteDesktopEndpoint, attempt_canceled: &Arc<AtomicBool>| match socks_proxy
+    {
+        Some(proxy) => connect_vnc_socks(dest, proxy, attempt_canceled),
+        None => connect_vnc_tcp(dest, attempt_canceled.clone()),
     };
-    let stream = match options.route {
-        VncRoute::Direct => dial(transport_endpoint.unwrap_or(endpoint))?,
-        VncRoute::Repeater => dial(
-            &RemoteDesktopEndpoint::parse_authority(options.route_address.trim(), 5900)
-                .ok_or_else(|| VncError::configuration("Invalid VNC repeater address."))?,
-        )?,
-        VncRoute::Reverse => {
-            if socks_proxy.is_some() {
-                return Err(VncError::configuration(
-                    "A reverse listener cannot dial through a proxy.",
-                ));
-            }
-            let addr = options
-                .route_address
-                .trim()
-                .parse::<std::net::SocketAddr>()
-                .ok()
-                .filter(|a| a.port() != 0)
-                .ok_or_else(|| {
-                    VncError::configuration("Enter a local IP address and listening port.")
-                })?;
-            let listener = std::net::TcpListener::bind(addr)
-                .map_err(|e| VncError::network(e.to_string()))?;
-            listener
-                .set_nonblocking(true)
-                .map_err(|e| VncError::network(e.to_string()))?;
-            let s = loop {
-                if canceled.load(Ordering::Acquire) {
-                    return Err(VncError::cancelled());
+    let open_stream = |attempt_canceled: Arc<AtomicBool>| -> VncResult<CancellableTcpStream> {
+        let stream = match options.route {
+            VncRoute::Direct => dial(transport_endpoint.unwrap_or(endpoint), &attempt_canceled)?,
+            VncRoute::Repeater => dial(
+                &RemoteDesktopEndpoint::parse_authority(options.route_address.trim(), 5900)
+                    .ok_or_else(|| VncError::configuration("Invalid VNC repeater address."))?,
+                &attempt_canceled,
+            )?,
+            VncRoute::Reverse => {
+                if socks_proxy.is_some() {
+                    return Err(VncError::configuration(
+                        "A reverse listener cannot dial through a proxy.",
+                    ));
                 }
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(VNC_HANDSHAKE_SOCKET_POLL_INTERVAL);
+                let addr = options
+                    .route_address
+                    .trim()
+                    .parse::<std::net::SocketAddr>()
+                    .ok()
+                    .filter(|a| a.port() != 0)
+                    .ok_or_else(|| {
+                        VncError::configuration("Enter a local IP address and listening port.")
+                    })?;
+                let listener = std::net::TcpListener::bind(addr)
+                    .map_err(|e| VncError::network(e.to_string()))?;
+                listener
+                    .set_nonblocking(true)
+                    .map_err(|e| VncError::network(e.to_string()))?;
+                let s = loop {
+                    if attempt_canceled.load(Ordering::Acquire) {
+                        return Err(VncError::cancelled());
                     }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(err) => return Err(VncError::network(err.to_string())),
-                }
-            };
-            configure_vnc_blocking_socket(s)?
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(VNC_HANDSHAKE_SOCKET_POLL_INTERVAL);
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(err) => return Err(VncError::network(err.to_string())),
+                    }
+                };
+                configure_vnc_blocking_socket(s)?
+            }
+        };
+        let mut stream = CancellableTcpStream::new(stream, attempt_canceled);
+        stream.set_phase_timeout(VNC_HANDSHAKE_TIMEOUT);
+        if options.route == VncRoute::Repeater {
+            let id = options
+                .repeater_id
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| VncError::configuration("Invalid VNC repeater ID."))?;
+            repeater_handshake(&mut stream, id)?;
         }
+        Ok(stream)
     };
-    let mut stream = CancellableTcpStream::new(stream, canceled);
-    stream.set_phase_timeout(VNC_HANDSHAKE_TIMEOUT);
-    if options.route == VncRoute::Repeater {
-        let id = options
-            .repeater_id
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| VncError::configuration("Invalid VNC repeater ID."))?;
-        repeater_handshake(&mut stream, id)?;
-    }
+
     let security_policy = options.security_policy;
-    negotiate_vnc_security(
+    let can_retry_without_vencrypt = options.route != VncRoute::Reverse;
+    let stream = open_stream(canceled.clone())?;
+    match negotiate_vnc_security_attempt(
         &endpoint.host,
         stream,
         security_policy,
         username_available,
         password_available,
-    )
+        true,
+        can_retry_without_vencrypt,
+    )? {
+        VncSecurityAttempt::Ready(preflight) => Ok(preflight),
+        VncSecurityAttempt::RetryWithoutVeNCrypt => {
+            if canceled.load(Ordering::Acquire) {
+                return Err(VncError::cancelled());
+            }
+            let retry_stream = open_stream(canceled)?;
+            match negotiate_vnc_security_attempt(
+                &endpoint.host,
+                retry_stream,
+                security_policy,
+                username_available,
+                password_available,
+                false,
+                false,
+            )? {
+                VncSecurityAttempt::Ready(preflight) => Ok(preflight),
+                VncSecurityAttempt::RetryWithoutVeNCrypt => Err(VncError::security(
+                    "VNC server offered no supported security method after skipping anonymous VeNCrypt.",
+                )),
+            }
+        }
+    }
+}
+
+enum VncSecurityAttempt {
+    Ready(VncSecurityPreflight),
+    RetryWithoutVeNCrypt,
+}
+
+enum VncRfb38SecurityOutcome {
+    Selected(
+        VncSecuritySelection,
+        Vec<String>,
+        Option<Zeroizing<[u8; 16]>>,
+        Box<dyn VncTransport>,
+        bool,
+    ),
+    RetryWithoutVeNCrypt,
 }
 
 pub(super) fn negotiate_vnc_security(
+    host: &str,
+    stream: CancellableTcpStream,
+    security_policy: RemoteDesktopVncSecurityPolicy,
+    username_available: bool,
+    password_available: bool,
+) -> VncResult<VncSecurityPreflight> {
+    match negotiate_vnc_security_attempt(
+        host,
+        stream,
+        security_policy,
+        username_available,
+        password_available,
+        true,
+        false,
+    )? {
+        VncSecurityAttempt::Ready(preflight) => Ok(preflight),
+        VncSecurityAttempt::RetryWithoutVeNCrypt => Err(VncError::security(
+            "VNC server offered only anonymous VeNCrypt on a single-attempt transport.",
+        )),
+    }
+}
+
+fn negotiate_vnc_security_attempt(
     host: &str,
     mut stream: CancellableTcpStream,
     security_policy: RemoteDesktopVncSecurityPolicy,
     username_available: bool,
     password_available: bool,
-) -> VncResult<VncSecurityPreflight> {
+    allow_vencrypt: bool,
+    can_retry_without_vencrypt: bool,
+) -> VncResult<VncSecurityAttempt> {
     let protocol_version = negotiate_protocol_version(&mut stream)?;
     let (security, offered_security_methods, password_challenge, mut transport, tight_active) =
         if protocol_version == VncProtocolVersion::Rfb003003 {
@@ -266,14 +339,27 @@ pub(super) fn negotiate_vnc_security(
                 negotiate_rfb33_security(stream, security_policy, password_available)?;
             (security, offered, challenge, transport, false)
         } else {
-            negotiate_rfb37_or_38_security(
+            match negotiate_rfb37_or_38_security(
                 host,
                 stream,
                 protocol_version,
                 security_policy,
                 username_available,
                 password_available,
-            )?
+                allow_vencrypt,
+                can_retry_without_vencrypt,
+            )? {
+                VncRfb38SecurityOutcome::Selected(
+                    security,
+                    offered,
+                    challenge,
+                    transport,
+                    tight_active,
+                ) => (security, offered, challenge, transport, tight_active),
+                VncRfb38SecurityOutcome::RetryWithoutVeNCrypt => {
+                    return Ok(VncSecurityAttempt::RetryWithoutVeNCrypt);
+                }
+            }
         };
 
     let public_key = if matches!(
@@ -305,7 +391,7 @@ pub(super) fn negotiate_vnc_security(
     };
 
     transport.set_phase_timeout(None);
-    Ok(VncSecurityPreflight {
+    Ok(VncSecurityAttempt::Ready(VncSecurityPreflight {
         protocol_version,
         security,
         offered_security_methods,
@@ -314,7 +400,7 @@ pub(super) fn negotiate_vnc_security(
         password_challenge,
         public_key,
         transport: Some(transport),
-    })
+    }))
 }
 
 fn connect_vnc_socks(
@@ -560,6 +646,29 @@ fn negotiate_rfb33_security(
     }
 }
 
+fn has_non_vencrypt_security_fallback(
+    security_types: &[u8],
+    security_policy: RemoteDesktopVncSecurityPolicy,
+    username_available: bool,
+    password_available: bool,
+) -> bool {
+    if security_types.contains(&129) || security_types.contains(&5) {
+        return true;
+    }
+    if security_policy != RemoteDesktopVncSecurityPolicy::AllowLegacy {
+        return false;
+    }
+    security_types.contains(&130)
+        || security_types.contains(&6)
+        || (username_available
+            && password_available
+            && (security_types.contains(&30) || security_types.contains(&113)))
+        || security_types.contains(&VNC_SECURITY_TIGHT)
+        || (password_available && security_types.contains(&VNC_SECURITY_VNC_AUTH))
+        || security_types.contains(&VNC_SECURITY_NONE)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn negotiate_rfb37_or_38_security(
     host: &str,
     mut stream: CancellableTcpStream,
@@ -567,13 +676,9 @@ fn negotiate_rfb37_or_38_security(
     security_policy: RemoteDesktopVncSecurityPolicy,
     username_available: bool,
     password_available: bool,
-) -> VncResult<(
-    VncSecuritySelection,
-    Vec<String>,
-    Option<Zeroizing<[u8; 16]>>,
-    Box<dyn VncTransport>,
-    bool,
-)> {
+    allow_vencrypt: bool,
+    can_retry_without_vencrypt: bool,
+) -> VncResult<VncRfb38SecurityOutcome> {
     let count = read_u8(&mut stream)
         .map_err(|error| map_io_error("VNC security list read failed", error))?;
     if count == 0 {
@@ -588,11 +693,18 @@ fn negotiate_rfb37_or_38_security(
         .map(|security_type| security_method_label(u32::from(*security_type)).to_string())
         .collect::<Vec<_>>();
 
-    if security_types.contains(&VNC_SECURITY_VENCRYPT) {
+    if allow_vencrypt && security_types.contains(&VNC_SECURITY_VENCRYPT) {
+        let legacy_fallback_available = can_retry_without_vencrypt
+            && has_non_vencrypt_security_fallback(
+                &security_types,
+                security_policy,
+                username_available,
+                password_available,
+            );
         stream
             .write_all(&[VNC_SECURITY_VENCRYPT])
             .map_err(|error| map_io_error("VNC security selection failed", error))?;
-        let (security, offered, challenge, transport) = negotiate_vencrypt(
+        return negotiate_vencrypt(
             host,
             stream,
             protocol_version,
@@ -600,8 +712,8 @@ fn negotiate_rfb37_or_38_security(
             username_available,
             password_available,
             offered,
-        )?;
-        return Ok((security, offered, challenge, transport, false));
+            legacy_fallback_available,
+        );
     }
     for (code, method) in [
         (129, VncSecuritySelection::Ra256),
@@ -611,7 +723,13 @@ fn negotiate_rfb37_or_38_security(
             stream
                 .write_all(&[code])
                 .map_err(|e| map_io_error("VNC RSA-AES selection failed", e))?;
-            return Ok((method, offered, None, Box::new(stream), false));
+            return Ok(VncRfb38SecurityOutcome::Selected(
+                method,
+                offered,
+                None,
+                Box::new(stream),
+                false,
+            ));
         }
     }
     if security_policy == RemoteDesktopVncSecurityPolicy::AllowLegacy {
@@ -623,7 +741,13 @@ fn negotiate_rfb37_or_38_security(
                 stream
                     .write_all(&[code])
                     .map_err(|e| map_io_error("VNC RSA-AES selection failed", e))?;
-                return Ok((method, offered, None, Box::new(stream), false));
+                return Ok(VncRfb38SecurityOutcome::Selected(
+                    method,
+                    offered,
+                    None,
+                    Box::new(stream),
+                    false,
+                ));
             }
         }
         if username_available && password_available {
@@ -635,7 +759,13 @@ fn negotiate_rfb37_or_38_security(
                     stream
                         .write_all(&[code])
                         .map_err(|e| map_io_error("VNC authentication selection failed", e))?;
-                    return Ok((scheme, offered, None, Box::new(stream), false));
+                    return Ok(VncRfb38SecurityOutcome::Selected(
+                        scheme,
+                        offered,
+                        None,
+                        Box::new(stream),
+                        false,
+                    ));
                 }
             }
         }
@@ -643,20 +773,27 @@ fn negotiate_rfb37_or_38_security(
             stream
                 .write_all(&[VNC_SECURITY_TIGHT])
                 .map_err(|error| map_io_error("VNC Tight security selection failed", error))?;
-            return negotiate_tight_security(
+            let (security, offered, challenge, transport, tight_active) = negotiate_tight_security(
                 stream,
                 protocol_version,
                 username_available,
                 password_available,
                 offered,
-            );
+            )?;
+            return Ok(VncRfb38SecurityOutcome::Selected(
+                security,
+                offered,
+                challenge,
+                transport,
+                tight_active,
+            ));
         }
         if password_available && security_types.contains(&VNC_SECURITY_VNC_AUTH) {
             stream
                 .write_all(&[VNC_SECURITY_VNC_AUTH])
                 .map_err(|error| map_io_error("VNC security selection failed", error))?;
             let challenge = read_password_challenge(&mut stream)?;
-            return Ok((
+            return Ok(VncRfb38SecurityOutcome::Selected(
                 VncSecuritySelection::VncAuth,
                 offered,
                 Some(challenge),
@@ -671,7 +808,7 @@ fn negotiate_rfb37_or_38_security(
             if protocol_version == VncProtocolVersion::Rfb003008 {
                 read_security_result(&mut stream, protocol_version)?;
             }
-            return Ok((
+            return Ok(VncRfb38SecurityOutcome::Selected(
                 VncSecuritySelection::None,
                 offered,
                 None,
@@ -684,9 +821,12 @@ fn negotiate_rfb37_or_38_security(
                 "VNC server requires a password, but this connection has no password configured.",
             ));
         }
+        return Err(VncError::security(format!(
+            "VNC server does not offer a supported security method: {offered:?}."
+        )));
     }
     Err(VncError::security(format!(
-        "VNC server does not offer a security method allowed by the selected policy: {offered:?}."
+        "VNC server only offers legacy security methods ({offered:?}), which are blocked by the current VNC security policy. Switch VNC Security Policy to 'Allow legacy' in connection settings if using a trusted network/tunnel, or enable X.509 TLS on the server."
     )))
 }
 
@@ -786,6 +926,7 @@ fn negotiate_tight_security(
     Ok((security, offered, challenge, Box::new(stream), true))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn negotiate_vencrypt(
     host: &str,
     mut stream: CancellableTcpStream,
@@ -794,12 +935,8 @@ fn negotiate_vencrypt(
     username_available: bool,
     password_available: bool,
     offered_security_methods: Vec<String>,
-) -> VncResult<(
-    VncSecuritySelection,
-    Vec<String>,
-    Option<Zeroizing<[u8; 16]>>,
-    Box<dyn VncTransport>,
-)> {
+    legacy_fallback_available: bool,
+) -> VncResult<VncRfb38SecurityOutcome> {
     let server_version = read_exact_array::<2, _>(&mut stream)
         .map_err(|error| map_io_error("VeNCrypt version read failed", error))?;
     if server_version != VNC_VENCRYPT_VERSION {
@@ -832,6 +969,10 @@ fn negotiate_vencrypt(
                 .map_err(|error| map_io_error("VeNCrypt subtype read failed", error))?,
         );
     }
+    let subtype_labels = subtypes
+        .iter()
+        .map(|subtype| vencrypt_subtype_label(*subtype))
+        .collect::<Vec<_>>();
     let selected = select_vencrypt_subtype(
         &subtypes,
         security_policy,
@@ -847,10 +988,36 @@ fn negotiate_vencrypt(
                 "VNC server requires a password, but this connection has no password configured.",
             ));
         }
+        if security_policy == RemoteDesktopVncSecurityPolicy::RequireVerifiedEncryption {
+            return Err(VncError::security(format!(
+                "VNC server only offers unverified VeNCrypt methods ({subtype_labels:?}), which are blocked by the 'Verified encryption' policy. Configure an X.509 certificate on the VNC server, or switch VNC Security Policy to 'Allow legacy' in connection settings if using a trusted network/tunnel."
+            )));
+        }
         return Err(VncError::security(format!(
-            "VNC server does not offer an allowed VeNCrypt subtype: {subtypes:?}."
+            "VNC server does not offer an allowed VeNCrypt subtype: {subtype_labels:?}."
         )));
     };
+    let is_anonymous_tls = matches!(
+        security,
+        VncSecuritySelection::TlsNone
+            | VncSecuritySelection::TlsVnc
+            | VncSecuritySelection::TlsPlain
+            | VncSecuritySelection::TlsSasl
+    );
+    if is_anonymous_tls {
+        // native-tls uses SChannel on Windows, Security.framework on macOS,
+        // and OpenSSL's default cipher list on Linux; none of them negotiate
+        // anonymous DH (aNULL) cipher suites required by VeNCrypt TLS* subtypes.
+        if security_policy == RemoteDesktopVncSecurityPolicy::AllowLegacy
+            && legacy_fallback_available
+        {
+            return Ok(VncRfb38SecurityOutcome::RetryWithoutVeNCrypt);
+        }
+        return Err(VncError::security(format!(
+            "VNC server only offers anonymous VeNCrypt '{}' without an X.509 certificate, which is not supported by the system TLS backend. Configure an X.509 certificate on the VNC server, or switch VNC Security Policy to 'Allow legacy' in connection settings if the server also enables classic VNC authentication.",
+            security.as_str()
+        )));
+    }
     stream
         .write_all(&subtype.to_be_bytes())
         .map_err(|error| map_io_error("VeNCrypt subtype write failed", error))?;
@@ -878,7 +1045,13 @@ fn negotiate_vencrypt(
             .iter()
             .map(|subtype| vencrypt_subtype_label(*subtype).to_string()),
     );
-    Ok((security, offered, password_challenge, transport))
+    Ok(VncRfb38SecurityOutcome::Selected(
+        security,
+        offered,
+        password_challenge,
+        transport,
+        false,
+    ))
 }
 
 fn select_vencrypt_subtype(
@@ -1732,5 +1905,128 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error.kind(), VncErrorKind::Cancelled);
+    }
+
+    #[test]
+    fn allow_legacy_retries_without_vencrypt_when_server_offers_anonymous_tls_and_vnc_auth() {
+        use oxideterm_remote_desktop::RemoteDesktopVncOptions;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_thread = thread::spawn(move || {
+            // Attempt 1: TigerVNC default [VeNCrypt(19), VncAuth(2)] with TLSVnc(258) only.
+            let (mut first, _) = listener.accept().unwrap();
+            first
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            first.write_all(VNC_PROTOCOL_VERSION_38).unwrap();
+            assert_eq!(
+                read_exact_array::<12, _>(&mut first).unwrap(),
+                *VNC_PROTOCOL_VERSION_38
+            );
+            first
+                .write_all(&[2, VNC_SECURITY_VENCRYPT, VNC_SECURITY_VNC_AUTH])
+                .unwrap();
+            assert_eq!(read_u8(&mut first).unwrap(), VNC_SECURITY_VENCRYPT);
+            first.write_all(&VNC_VENCRYPT_VERSION).unwrap();
+            assert_eq!(
+                read_exact_array::<2, _>(&mut first).unwrap(),
+                VNC_VENCRYPT_VERSION
+            );
+            first.write_all(&[0, 1]).unwrap();
+            first
+                .write_all(&VNC_VENCRYPT_TLS_VNC.to_be_bytes())
+                .unwrap();
+            drop(first);
+
+            // Attempt 2: client retries without VeNCrypt and picks VncAuth(2).
+            let (mut second, _) = listener.accept().unwrap();
+            second
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            second.write_all(VNC_PROTOCOL_VERSION_38).unwrap();
+            assert_eq!(
+                read_exact_array::<12, _>(&mut second).unwrap(),
+                *VNC_PROTOCOL_VERSION_38
+            );
+            second
+                .write_all(&[2, VNC_SECURITY_VENCRYPT, VNC_SECURITY_VNC_AUTH])
+                .unwrap();
+            assert_eq!(read_u8(&mut second).unwrap(), VNC_SECURITY_VNC_AUTH);
+            second.write_all(&[0x5A; 16]).unwrap();
+        });
+
+        let endpoint = RemoteDesktopEndpoint::new("127.0.0.1", addr.port());
+        let opts = RemoteDesktopVncOptions {
+            security_policy: RemoteDesktopVncSecurityPolicy::AllowLegacy,
+            ..Default::default()
+        };
+        let preflight = connect_vnc_security_preflight(
+            &endpoint,
+            None,
+            None,
+            &opts,
+            false,
+            true,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(preflight.security, VncSecuritySelection::VncAuth);
+        assert!(preflight.requires_password());
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn security_policy_rejections_report_offered_methods_and_guidance() {
+        // Case 1: x11vnc-style [VncAuth] rejected under RequireVerifiedEncryption.
+        let (client, mut server) = loopback_pair();
+        let peer = thread::spawn(move || {
+            server.write_all(VNC_PROTOCOL_VERSION_38).unwrap();
+            let _ = read_exact_array::<12, _>(&mut server);
+            server.write_all(&[1, VNC_SECURITY_VNC_AUTH]).unwrap();
+        });
+        let err = negotiate_vnc_security(
+            "localhost",
+            client,
+            RemoteDesktopVncSecurityPolicy::RequireVerifiedEncryption,
+            false,
+            true,
+        )
+        .err()
+        .expect("legacy vnc-auth should be rejected under verified policy");
+        assert_eq!(err.kind(), VncErrorKind::SecurityNegotiation);
+        assert!(err.to_string().contains("vnc-auth"));
+        assert!(err.to_string().contains("Allow legacy"));
+        peer.join().unwrap();
+
+        // Case 2: TigerVNC-style [VeNCrypt -> TLSVnc] rejected cleanly without
+        // attempting an unsupported anonymous TLS handshake.
+        for policy in [
+            RemoteDesktopVncSecurityPolicy::RequireVerifiedEncryption,
+            RemoteDesktopVncSecurityPolicy::AllowUnverifiedEncryption,
+        ] {
+            let (client, mut server) = loopback_pair();
+            let peer = thread::spawn(move || {
+                server.write_all(VNC_PROTOCOL_VERSION_38).unwrap();
+                let _ = read_exact_array::<12, _>(&mut server);
+                server
+                    .write_all(&[2, VNC_SECURITY_VENCRYPT, VNC_SECURITY_VNC_AUTH])
+                    .unwrap();
+                assert_eq!(read_u8(&mut server).unwrap(), VNC_SECURITY_VENCRYPT);
+                server.write_all(&VNC_VENCRYPT_VERSION).unwrap();
+                let _ = read_exact_array::<2, _>(&mut server);
+                server.write_all(&[0, 1]).unwrap();
+                server
+                    .write_all(&VNC_VENCRYPT_TLS_VNC.to_be_bytes())
+                    .unwrap();
+            });
+            let err = negotiate_vnc_security("localhost", client, policy, false, true)
+                .err()
+                .expect("anonymous tls-vnc should be rejected");
+            assert_eq!(err.kind(), VncErrorKind::SecurityNegotiation);
+            assert!(err.to_string().contains("tls-vnc"));
+            assert!(err.to_string().contains("Allow legacy"));
+            peer.join().unwrap();
+        }
     }
 }

@@ -509,6 +509,7 @@ fn run_vnc_session(
     let mut generation = 0_u64;
     let mut reconnect_count = 0_u64;
     let mut deferred_requests = VecDeque::new();
+    let mut failed = false;
 
     loop {
         if control.close_requested.load(Ordering::Acquire) {
@@ -560,6 +561,7 @@ fn run_vnc_session(
             }
             Err(error) => {
                 send_vnc_failure(&writer, &error)?;
+                failed = true;
                 break;
             }
         };
@@ -594,6 +596,7 @@ fn run_vnc_session(
             }
             Err(error) => {
                 send_vnc_failure(&writer, &error)?;
+                failed = true;
                 break;
             }
         };
@@ -619,6 +622,7 @@ fn run_vnc_session(
             Ok(connection) => connection,
             Err(error) => {
                 send_vnc_failure(&writer, &error)?;
+                failed = true;
                 break;
             }
         };
@@ -661,6 +665,11 @@ fn run_vnc_session(
         }
     }
     control.clear_attempt();
+    if failed {
+        // Leave ConnectionFailure as the terminal event so the host UI shows
+        // the real failure reason instead of overwriting it with Disconnected.
+        return Ok(());
+    }
     send_event(
         &writer,
         RemoteDesktopHelperEvent::Disconnected {
