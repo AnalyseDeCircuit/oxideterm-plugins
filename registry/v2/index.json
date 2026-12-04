@@ -850,7 +850,7 @@
     {
       "id": "com.oxideterm.remote-desktop.rdp",
       "listedAt": "2026-10-05T16:07:35.000Z",
-      "latestReleaseAt": "2026-12-01T11:20:34Z",
+      "latestReleaseAt": "2026-12-04T13:02:45Z",
       "name": "RDP",
       "description": "RDP connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
       "author": "OxideTerm",
@@ -860,15 +860,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-01T11:20:34Z",
-      "version": "0.3.5",
+      "updatedAt": "2026-12-04T13:02:45Z",
+      "version": "0.3.6",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/a0c844ca53c394b52e805b1d2da95d1a47672198bc23518f4229bfaf8eb16a4d.json",
-        "checksum": "sha256:a0c844ca53c394b52e805b1d2da95d1a47672198bc23518f4229bfaf8eb16a4d",
-        "size": 27811
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/f23831e9ab8609847b3f1e44800410f4db9d442e4bc433e9e43f0f6736357a26.json",
+        "checksum": "sha256:f23831e9ab8609847b3f1e44800410f4db9d442e4bc433e9e43f0f6736357a26",
+        "size": 29966
       }
     },
     {
