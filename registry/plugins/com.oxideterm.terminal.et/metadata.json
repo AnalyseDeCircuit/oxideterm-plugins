@@ -1,0 +1,22 @@
+{
+  "id": "com.oxideterm.terminal.et",
+  "name": "Eternal Terminal",
+  "description": "Persistent Eternal Terminal connections with automatic IP-roaming reconnection, full scrollback, tmux -CC, and port forwarding.",
+  "author": "OxideTerm",
+  "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/et",
+  "license": "GPL-3.0-only",
+  "tags": [
+    "remote-connections"
+  ],
+  "updatedAt": "2026-12-03T17:01:23Z",
+  "listedAt": "2026-12-03T17:01:47.253Z",
+  "latestReleaseAt": "2026-12-03T17:01:23Z",
+  "order": 73,
+  "legacy": {
+    "version": "0.1.0",
+    "engines": {
+      "oxideterm": ">2.5.0"
+    },
+    "minOxidetermVersion": "2.5.1"
+  }
+}
