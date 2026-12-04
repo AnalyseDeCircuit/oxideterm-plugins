@@ -210,6 +210,12 @@ impl GraphicsPipelineHandler for OxideTermGraphicsPipelineHandler {
         self.update_renderer(EgfxRenderer::publish_completed_frame);
     }
 
+    fn on_close(&mut self) {
+        if let Ok(mut renderer) = self.renderer.lock() {
+            renderer.discard_channel_state();
+        }
+    }
+
     fn on_solid_fill(&mut self, pdu: &SolidFillPdu) {
         self.update_renderer(|renderer| renderer.solid_fill(pdu));
     }
@@ -313,19 +319,23 @@ impl EgfxRenderer {
         self.desktop_size.is_some()
     }
 
-    fn confirm_capabilities(&self, capabilities: &CapabilitySet) -> Result<(), String> {
+    fn confirm_capabilities(&mut self, capabilities: &CapabilitySet) -> Result<(), String> {
         match capabilities {
-            CapabilitySet::V8 { .. } => Ok(()),
-            CapabilitySet::V10 { .. } | CapabilitySet::V10_2 { .. } => Ok(()),
+            CapabilitySet::V8 { .. } => {}
+            CapabilitySet::V10 { .. } | CapabilitySet::V10_2 { .. } => {}
             CapabilitySet::V8_1 { flags }
-                if flags.contains(CapabilitiesV81Flags::AVC420_ENABLED) =>
-            {
-                Ok(())
+                if flags.contains(CapabilitiesV81Flags::AVC420_ENABLED) => {}
+            _ => {
+                return Err(
+                    "RDP server confirmed an EGFX capability OxideTerm did not advertise."
+                        .to_string(),
+                );
             }
-            _ => Err(
-                "RDP server confirmed an EGFX capability OxideTerm did not advertise.".to_string(),
-            ),
         }
+        // MS-RDPEGFX 3.3.5.19: a new capability exchange starts a fresh EGFX
+        // channel state, discarding any previous surfaces, bitmap cache, and codecs.
+        self.discard_channel_state();
+        Ok(())
     }
 
     fn reset_graphics(&mut self, width: u32, height: u32) -> Result<(), String> {
@@ -340,7 +350,7 @@ impl EgfxRenderer {
             height: u32::from(height),
         });
         self.desktop_pixels = opaque_black_pixels(byte_len);
-        self.discard_surface_state();
+        self.discard_surfaces();
         self.pending_desktop_dirty = vec![RemoteDesktopRect::new(
             0,
             0,
@@ -354,19 +364,30 @@ impl EgfxRenderer {
     fn discard_graphics_state(&mut self) {
         self.desktop_size = None;
         self.desktop_pixels.clear();
-        self.discard_surface_state();
+        self.discard_surfaces();
         self.pending_desktop_dirty.clear();
         self.needs_base_frame = true;
     }
 
-    fn discard_surface_state(&mut self) {
+    fn discard_surfaces(&mut self) {
+        // MS-RDPEGFX 3.3.5.14: RESET_GRAPHICS destroys offscreen surfaces only.
+        // The bitmap cache (3.3.1.4), ClearCodec cache (reset via stream flag
+        // CLEARCODEC_FLAG_CACHE_RESET), and Progressive codec contexts survive
+        // until explicitly evicted or until the EGFX channel restarts.
         self.surfaces.clear();
         self.allocated_surface_bytes = 0;
+    }
+
+    fn discard_channel_state(&mut self) {
+        self.desktop_size = None;
+        self.desktop_pixels.clear();
+        self.discard_surfaces();
         self.cache.clear();
         self.allocated_cache_bytes = 0;
-        // RESET_GRAPHICS discards surfaces, but progressive codec contexts
-        // remain valid until DELETE_ENCODING_CONTEXT explicitly removes them.
         self.clearcodec_decoder = ClearCodecDecoder::new();
+        self.progressive_decoder = ProgressiveDecoder::new();
+        self.pending_desktop_dirty.clear();
+        self.needs_base_frame = true;
     }
 
     fn create_surface(&mut self, surface: &Surface) -> Result<(), String> {
@@ -1253,6 +1274,85 @@ mod tests {
                 .copy_surface_region(1, SurfaceRegion::new(2, 1, 2, 1))
                 .unwrap(),
             source
+        );
+    }
+
+    #[test]
+    fn bitmap_cache_survives_reset_graphics_and_reactivation_until_channel_reset() {
+        let (output_tx, _output_rx) = client_rdp_output_channel(4);
+        let mut renderer = EgfxRenderer::new(output_tx);
+        renderer.reset_graphics(4, 2).unwrap();
+        renderer.create_surface_with_dimensions(1, 4, 2).unwrap();
+        let source = [10, 20, 30, 255, 40, 50, 60, 255];
+        renderer
+            .write_surface_region(1, SurfaceRegion::new(0, 0, 2, 1), &source)
+            .unwrap();
+        renderer
+            .surface_to_cache(&SurfaceToCachePdu {
+                surface_id: 1,
+                cache_key: 42,
+                cache_slot: 2,
+                source_rectangle: ExclusiveRectangle {
+                    left: 0,
+                    top: 0,
+                    right: 2,
+                    bottom: 1,
+                },
+            })
+            .unwrap();
+
+        // MS-RDPEGFX 3.3.5.14: ResetGraphics clears surfaces but preserves cache slots.
+        renderer.reset_graphics(6, 4).unwrap();
+        assert!(renderer.surfaces.is_empty());
+        renderer.create_surface_with_dimensions(2, 6, 4).unwrap();
+        renderer
+            .cache_to_surface(&CacheToSurfacePdu {
+                cache_slot: 2,
+                surface_id: 2,
+                destination_points: vec![ironrdp_egfx::pdu::Point { x: 2, y: 2 }],
+            })
+            .unwrap();
+        assert_eq!(
+            renderer
+                .copy_surface_region(2, SurfaceRegion::new(2, 2, 2, 1))
+                .unwrap(),
+            source
+        );
+
+        // Reactivation without closing the EGFX channel also preserves cache slots.
+        renderer.discard_graphics_state();
+        renderer.reset_graphics(6, 4).unwrap();
+        renderer.create_surface_with_dimensions(3, 6, 4).unwrap();
+        renderer
+            .cache_to_surface(&CacheToSurfacePdu {
+                cache_slot: 2,
+                surface_id: 3,
+                destination_points: vec![ironrdp_egfx::pdu::Point { x: 0, y: 0 }],
+            })
+            .unwrap();
+        assert_eq!(
+            renderer
+                .copy_surface_region(3, SurfaceRegion::new(0, 0, 2, 1))
+                .unwrap(),
+            source
+        );
+
+        // Full EGFX channel restart (CapabilitiesConfirm / on_close) drops cache slots.
+        renderer
+            .confirm_capabilities(&CapabilitySet::V8 {
+                flags: CapabilitiesV8Flags::SMALL_CACHE,
+            })
+            .unwrap();
+        renderer.reset_graphics(6, 4).unwrap();
+        renderer.create_surface_with_dimensions(4, 6, 4).unwrap();
+        assert!(
+            renderer
+                .cache_to_surface(&CacheToSurfacePdu {
+                    cache_slot: 2,
+                    surface_id: 4,
+                    destination_points: vec![ironrdp_egfx::pdu::Point { x: 0, y: 0 }],
+                })
+                .is_err()
         );
     }
 

@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-rdp-helper"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "cap-std",
  "cpal",
