@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.preview.binary",
   "name": "Binary Inspector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Inspect ELF, Mach-O and PE metadata, sections and SHA-256 from file preview.",
   "author": "OxideTerm",
   "license": "MIT",
