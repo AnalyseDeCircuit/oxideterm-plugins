@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.acp.codex",
   "name": "Codex",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Connect the local Codex CLI to OxideTerm through ACP, with model discovery and session-scoped settings.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",

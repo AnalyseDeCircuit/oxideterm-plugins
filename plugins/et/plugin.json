@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.terminal.et",
   "name": "Eternal Terminal",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Persistent Eternal Terminal connections with automatic IP-roaming reconnection, full scrollback, tmux -CC, and port forwarding.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",
