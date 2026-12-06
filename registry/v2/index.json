@@ -994,7 +994,7 @@
     {
       "id": "com.oxideterm.acp.kimi",
       "listedAt": "2026-10-06T12:34:36.000Z",
-      "latestReleaseAt": "2026-10-06T12:34:12Z",
+      "latestReleaseAt": "2026-12-06T13:24:20Z",
       "name": "Kimi CLI",
       "description": "Launch the installed Kimi CLI through ACP, reusing its existing login.",
       "author": "OxideTerm",
@@ -1004,21 +1004,21 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T12:34:08.700Z",
-      "version": "0.1.0",
+      "updatedAt": "2026-12-06T13:24:20Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.kimi/4b88912a26ae803396edbd066be00a722bda7d193b7fddb191348f1daa34218d.json",
-        "checksum": "sha256:4b88912a26ae803396edbd066be00a722bda7d193b7fddb191348f1daa34218d",
-        "size": 4859
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.kimi/5429ffd48e25545bb86209b09a19165e765fb865895d4f6acec75815649965b0.json",
+        "checksum": "sha256:5429ffd48e25545bb86209b09a19165e765fb865895d4f6acec75815649965b0",
+        "size": 7782
       }
     },
     {
       "id": "com.oxideterm.acp.copilot",
       "listedAt": "2026-10-06T12:39:04.000Z",
-      "latestReleaseAt": "2026-10-06T12:38:22Z",
+      "latestReleaseAt": "2026-12-06T13:24:48Z",
       "name": "GitHub Copilot CLI",
       "description": "Launch the installed GitHub Copilot CLI through its ACP stdio server.",
       "author": "OxideTerm",
@@ -1028,21 +1028,21 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T12:38:19.518Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-06T13:24:48Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.copilot/dada99a06ce8e13fa8f53d74d41cb5ca1e4444069b921737224ca4a93fe3885a.json",
-        "checksum": "sha256:dada99a06ce8e13fa8f53d74d41cb5ca1e4444069b921737224ca4a93fe3885a",
-        "size": 4949
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.copilot/7ec5c7557c9c6c37a1ccdfa08821821b02141530bf53d529d5b023263a8af9de.json",
+        "checksum": "sha256:7ec5c7557c9c6c37a1ccdfa08821821b02141530bf53d529d5b023263a8af9de",
+        "size": 7920
       }
     },
     {
       "id": "com.oxideterm.acp.qwen-code",
       "listedAt": "2026-10-06T12:39:04.000Z",
-      "latestReleaseAt": "2026-10-06T12:38:41Z",
+      "latestReleaseAt": "2026-12-06T13:24:25Z",
       "name": "Qwen Code",
       "description": "Launch the installed official Qwen Code CLI through ACP, using its configured model provider.",
       "author": "OxideTerm",
@@ -1052,15 +1052,15 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T12:38:38.435Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-06T13:24:25Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.qwen-code/1049bb4460cb05d408a608138873c356664336223526ef8627d639d4324d3c18.json",
-        "checksum": "sha256:1049bb4460cb05d408a608138873c356664336223526ef8627d639d4324d3c18",
-        "size": 5018
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.qwen-code/a4fd574792ab27c230e7cd15167ca6e1505bebd89392dcddf4feaf741daaf2c3.json",
+        "checksum": "sha256:a4fd574792ab27c230e7cd15167ca6e1505bebd89392dcddf4feaf741daaf2c3",
+        "size": 8021
       }
     },
     {

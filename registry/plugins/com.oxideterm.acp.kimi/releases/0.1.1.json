@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:890c9bad0411ac1ccad6d0395dc1c529158b4bde32797b08521ad2b3c1262d7f",
+        "size": 269088
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:641c10f7d23977c6ab38e8375de5ed1d85923c009be461353e219f58c7bff03a",
+        "size": 285324
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ea54af6d17fa1b492897e91fef6d60f4349ee3b81604cc43a1e4abba9b913024",
+        "size": 299673
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:d0aea1fb91333dc60b238960c9b3c6a9d4446e7f5b7389bd5186e45375f8b0c0",
+        "size": 285334
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:fbc007fe9ce1aad103b316f4e879deeacdd9d8eb054dcac539dc2a65c22e999a",
+        "size": 289771
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:ef7737863f2d47cac2ebe8fa2bc0e222eebdd459c791e6d06e0bf5035805a4ed",
+        "size": 302392
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:11d66b3ce4b0b981086f525b900e8a9f24596314b2b3728f3471d6c2c555b097",
+        "size": 195550
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/kimi-acp-v0.1.1/kimi-acp-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:2fbc863ef4e558217b4facd46ca0073db4dd5ca7339b8ed35c5cf620b35c00d8",
+        "size": 182316
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:24:20Z"
+}

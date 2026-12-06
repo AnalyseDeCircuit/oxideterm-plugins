@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:a57ef7b57dc1ec00d63e7906c3a7e485a7ce786becce02389ccdf2fa9e4b9499",
+        "size": 269433
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:920e779bdb8bc185f0589a4ce0fb1a159035c9d0180c2f24a712f6d756c9d6fe",
+        "size": 285649
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:0a8dbc3a0df8f6d48805280704386be2fa5189bffd959a9e43da1d8ddb6707b4",
+        "size": 300013
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ff427e28efa05da96d7de272bc76162d22f02e138920a2493d82c6cda4473d32",
+        "size": 285674
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:bc6a736cc556aa431bccd0e3bb6559ba7fd342eb63ce50e80d1c4fae2255f5b8",
+        "size": 290128
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:01060c2e249b12f10af374185305124d64103fa40a29dc2427821a8fcefa61b6",
+        "size": 302728
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:0b39a46b4ad9c44a5de2ecc164ee29b6059e687d3918a38744bfbaaec62786c4",
+        "size": 195895
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/copilot-acp-v0.1.2/copilot-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:8e376174c650d41ea6f4265f571d09230ea65b37376893ffe2710bcf819bd245",
+        "size": 182661
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:24:48Z"
+}

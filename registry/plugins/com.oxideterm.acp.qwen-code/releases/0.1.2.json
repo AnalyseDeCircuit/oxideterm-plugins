@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:623e98211f93ed5c6ffc102ec15f966577e8263c479bd484e92c451057bd42fa",
+        "size": 269482
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:577450191f1f657843c2148201922efc0883d0bde28d46298d3d012decf5049b",
+        "size": 285693
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:a5e41e242035b0d51c6a57b9b985dd12aab1cef6dfe106b40c38cee9ac625e4b",
+        "size": 300039
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:c8307b3c8d444c2d023c4f814366356698993f89140d28b6d074d3f36f35d5fb",
+        "size": 285721
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1b97a2ff9e0f73dc3341921dd70bb34c45b82ba445ba03375e35d4ce1a705a42",
+        "size": 290166
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:1f81ec74b25422b939ed3ea09bad27c121d1f5e057006b4ccc85fd03aaddc115",
+        "size": 302781
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:0b5d1268bf3c4c8d0a59dceb12893a72dcee98631e2da386835260b3a843468e",
+        "size": 195940
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/qwen-code-acp-v0.1.2/qwen-code-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:66a4dafe593f86957092e9dde060e6998df35d0fa95b398682014655e0c7837a",
+        "size": 182700
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:24:25Z"
+}
