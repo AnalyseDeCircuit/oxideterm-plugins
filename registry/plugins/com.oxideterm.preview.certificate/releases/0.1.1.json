@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:51379327a2c7f4d0c8d0f15f03870a20b3e3a9afd503d57dffe8ff125875010b",
+        "size": 411498
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:85a96149585157e883152a3e6d96ccfd691548a974172eb44417f53a761d362a",
+        "size": 276466
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:64fda2596ec2c98d197338032d1c5808eb52877bbbb789f388e8748bb0cbe440",
+        "size": 437527
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1bd2c81e07f3301b036163fdfc2e6de11dfda4db9d24bf4ca834cbdc85284ab5",
+        "size": 440655
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:507efa5ec266a18c228ce5773a2026e09f77c72b48789bbf9fb50e1ff84552dd",
+        "size": 467064
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:3b576321ab05848bcc1ec9c8288a2b372d4ccf9b7702858bf476df9c637deead",
+        "size": 436395
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:df2fb94f793a4928d9f003c6efaf2e17ebedaa07495a71d5be87f1a09d90fcca",
+        "size": 295708
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/certificate-preview-v0.1.1/certificate-preview-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:7ce2f42bc32ef73ff273dfd5f253ceb4d3712bc17c26eecb95c10c4ed5be5ff5",
+        "size": 467133
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:49:56Z"
+}

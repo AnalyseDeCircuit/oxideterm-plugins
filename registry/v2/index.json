@@ -610,7 +610,7 @@
     {
       "id": "com.oxideterm.preview.certificate",
       "listedAt": "2026-10-05T04:31:45.000Z",
-      "latestReleaseAt": "2026-10-05T04:28:48Z",
+      "latestReleaseAt": "2026-12-06T06:49:56Z",
       "name": "Certificate Viewer",
       "description": "Inspect certificates in PEM and DER files without displaying private keys.",
       "author": "OxideTerm",
@@ -620,15 +620,15 @@
       "tags": [
         "preview"
       ],
-      "updatedAt": "2026-10-05T04:29:31.734Z",
-      "version": "0.1.0",
+      "updatedAt": "2026-12-06T06:49:56Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">2.2.0"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.certificate/b615362fa6ec3e4d210e46a3259102fbce82c3f48889c1013e2244ae1203cf83.json",
-        "checksum": "sha256:b615362fa6ec3e4d210e46a3259102fbce82c3f48889c1013e2244ae1203cf83",
-        "size": 5163
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.certificate/3bc6759990a6f1a9dc16a791299c172f5888ab77a6c58d74df7b4a316de36e2a.json",
+        "checksum": "sha256:3bc6759990a6f1a9dc16a791299c172f5888ab77a6c58d74df7b4a316de36e2a",
+        "size": 8261
       }
     },
     {
