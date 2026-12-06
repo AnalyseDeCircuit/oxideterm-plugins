@@ -1,0 +1,160 @@
+{
+  "id": "com.oxideterm.acp.codex",
+  "listedAt": "2026-10-05T15:46:16.000Z",
+  "latestReleaseAt": "2026-12-06T13:18:15Z",
+  "name": "Codex",
+  "description": "Connect the local Codex CLI to OxideTerm through ACP, with model discovery and session-scoped settings.",
+  "author": "OxideTerm",
+  "license": "GPL-3.0-only",
+  "licenseUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/blob/main/plugins/codex-acp/LICENSE",
+  "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/codex-acp",
+  "tags": [
+    "acp"
+  ],
+  "updatedAt": "2026-12-06T13:18:15Z",
+  "version": "0.1.0",
+  "engines": {
+    "oxideterm": ">2.2.1"
+  },
+  "minOxidetermVersion": "2.2.2",
+  "packages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-apple-darwin.zip",
+      "checksum": "sha256:797cb78cc58bc63c468fcec2e3ed7dbffdde7fdfae889370b33b61e3a07b5d19",
+      "size": 1771431
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-apple-darwin.zip",
+      "checksum": "sha256:1c232642404c8cc3cf0b09fbf16469a28d4351eab4cdf33fa7e681181b60dd5d",
+      "size": 1813108
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-unknown-linux-gnu.zip",
+      "checksum": "sha256:133a30d543496bd5117825a9fc2d7cbde1b8c0abfae6a53a12ed7b25e2742562",
+      "size": 2011061
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-unknown-linux-gnu.zip",
+      "checksum": "sha256:67aad036bc92f6a2dc6f2d2358cf1dff49558566cae1d9a332e42aa2e7b7d8de",
+      "size": 1863131
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-pc-windows-msvc.zip",
+      "checksum": "sha256:0a2922f8368ecb118fcc61f24e964405c9bb5df5b55e0f90e8a1306d876ec217",
+      "size": 1566504
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-pc-windows-msvc.zip",
+      "checksum": "sha256:51a9acc79634c066bd3939e4559837e5967a0c8dc11c582f4d31cb9dd995408c",
+      "size": 1460538
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.0",
+      "engines": {
+        "oxideterm": ">2.2.1"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-apple-darwin.zip",
+          "checksum": "sha256:797cb78cc58bc63c468fcec2e3ed7dbffdde7fdfae889370b33b61e3a07b5d19",
+          "size": 1771431
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-apple-darwin.zip",
+          "checksum": "sha256:1c232642404c8cc3cf0b09fbf16469a28d4351eab4cdf33fa7e681181b60dd5d",
+          "size": 1813108
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:133a30d543496bd5117825a9fc2d7cbde1b8c0abfae6a53a12ed7b25e2742562",
+          "size": 2011061
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:67aad036bc92f6a2dc6f2d2358cf1dff49558566cae1d9a332e42aa2e7b7d8de",
+          "size": 1863131
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:0a2922f8368ecb118fcc61f24e964405c9bb5df5b55e0f90e8a1306d876ec217",
+          "size": 1566504
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.0/codex-acp-0.1.0-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:51a9acc79634c066bd3939e4559837e5967a0c8dc11c582f4d31cb9dd995408c",
+          "size": 1460538
+        }
+      ]
+    },
+    {
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">2.2.1"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-aarch64-apple-darwin.zip",
+          "checksum": "sha256:e07db7edf83db75ef3f8ff06adacde0eddd3d76486b4e2055e8709b8ca020aec",
+          "size": 1770768
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-x86_64-apple-darwin.zip",
+          "checksum": "sha256:bfbf5b9dc0cbbd712d5bfbe739909e7faef801fd8b7496adc409ad81558b9217",
+          "size": 1813109
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:ed493dfbb5d1c5981e2ba61a45a72ac286932ec6615dc4e3116d7f2fc844cac3",
+          "size": 2011062
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:4eb679c0a448e1c06abfbb31e67be1186ded66e2eb51b99bb77953b9a148abfc",
+          "size": 1863132
+        },
+        {
+          "target": "loongarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-loongarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:37f585cf1bf1299dd72a87bafa7e2290287d947152cc30e8f3f37084b9c4a30d",
+          "size": 1840497
+        },
+        {
+          "target": "riscv64gc-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+          "checksum": "sha256:697ee7a994f1477822a7ec33902d8b4a707997b5e91dc087c8ebac9d32dbdd27",
+          "size": 1937840
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:b8838d5c5fdb21ad44e313ec5b47ce947688ccb6e63762fcf767f45b8c75fc17",
+          "size": 1566501
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/codex-acp-v0.1.1/codex-acp-0.1.1-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:e95f4efdd87ae301eec51e25785e286d3f69b51da7e0847119b06cd67898d254",
+          "size": 1460660
+        }
+      ]
+    }
+  ]
+}
