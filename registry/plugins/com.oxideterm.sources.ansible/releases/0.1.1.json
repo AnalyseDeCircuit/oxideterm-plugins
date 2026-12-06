@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:b04bc65d9d21575320eaaa385b1fa880b979dd12af0dc3aeefd4467168d284c8",
+        "size": 18328
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:72bd68271e6684ad9f12ed2d8c5461503a653db84e9a5af55eaacdb0c30d5065",
+        "size": 18328
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:b04bc65d9d21575320eaaa385b1fa880b979dd12af0dc3aeefd4467168d284c8",
+        "size": 18328
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:b04bc65d9d21575320eaaa385b1fa880b979dd12af0dc3aeefd4467168d284c8",
+        "size": 18328
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:992d383d66fe295aa93f2a3c73e31c6413f547ff12070c58ee2ad84b390a5ce2",
+        "size": 18328
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/ansible-inventory-v0.1.1/ansible-inventory-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:cc5afbd1869b64baeeb87d67fca7e87c376ef997205e574b48e43b68e94215e9",
+        "size": 18328
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:58:35Z"
+}

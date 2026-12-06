@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:38920a5a723117dcae29e71cb84e8d0f1ec2c447485b6565a263aff1d943747e",
+        "size": 17489
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:73ebb3d8acff243de7e3bf6a58538af2869002f5083da2f881373f8944113427",
+        "size": 17560
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:9ce4bed9c0f51ef8f50371d00e553573649f0f3f6f33359bef8d2fbb34140c49",
+        "size": 17489
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:c4a081bb18c0866f2f4419ca9e9d261b610aacc47cc431dafd1b88592a72b017",
+        "size": 17489
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:c4a081bb18c0866f2f4419ca9e9d261b610aacc47cc431dafd1b88592a72b017",
+        "size": 17489
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:26f099941bd30734b0248cc2880a28665758f818e20ebe4017141395a7413c3a",
+        "size": 17489
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:7130cc6943ec89b78ee0eff405a0532ea4c516abf42094317fe0284f4e03c6c3",
+        "size": 17560
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/tailscale-hosts-v0.1.2/tailscale-hosts-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:c4a081bb18c0866f2f4419ca9e9d261b610aacc47cc431dafd1b88592a72b017",
+        "size": 17489
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:58:21Z"
+}
