@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.4.3",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-aarch64-apple-darwin.zip",
+        "checksum": "sha256:0893884c5dd1fc19cc3a5a880bfc3d72c226fc9550d2f859fa7490e9fa6e35de",
+        "size": 29649
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-x86_64-apple-darwin.zip",
+        "checksum": "sha256:dd360abff04476f6db967ca50ef382e24d0deb3a6181bf45aee9c414558637c9",
+        "size": 29649
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1bc5778f43c40df658fd6e50a18498843d7e4cd379b3a21b14f3c776f7bf4db9",
+        "size": 29649
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1bc5778f43c40df658fd6e50a18498843d7e4cd379b3a21b14f3c776f7bf4db9",
+        "size": 29649
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:1bc5778f43c40df658fd6e50a18498843d7e4cd379b3a21b14f3c776f7bf4db9",
+        "size": 29649
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:1bc5778f43c40df658fd6e50a18498843d7e4cd379b3a21b14f3c776f7bf4db9",
+        "size": 29649
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:54dcc31423b4b6094383d5bc4d45786f8c7eacf17d08c61db39a0977bf32ce63",
+        "size": 30064
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/host-tools-dashboard-v0.4.3/host-tools-dashboard-0.4.3-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:6b6c268aa1270fe9dd8f551f2b4fc56b01be5857a0c29c32acdf35b175ee01fc",
+        "size": 30064
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:53:41Z"
+}

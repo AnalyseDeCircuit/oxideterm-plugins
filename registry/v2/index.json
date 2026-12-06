@@ -4,7 +4,7 @@
     {
       "id": "com.oxideterm.examples.host-tools-dashboard",
       "listedAt": "2026-08-16T13:09:58.000Z",
-      "latestReleaseAt": "2026-10-05T11:04:49Z",
+      "latestReleaseAt": "2026-12-06T06:53:41Z",
       "name": "Workspace Dashboard",
       "description": "Continue recent work, follow active tasks, and handle workspace issues in one place.",
       "author": "AnalyseDeCircuit",
@@ -18,15 +18,15 @@
         "Active tasks and workspace issues"
       ],
       "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/host-tools-dashboard",
-      "updatedAt": "2026-10-05T11:06:26.799Z",
-      "version": "0.4.2",
+      "updatedAt": "2026-12-06T06:53:41Z",
+      "version": "0.4.3",
       "engines": {
         "oxideterm": ">2.2.0"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.examples.host-tools-dashboard/1c3ea064e64e619d392f26355a4fdd17623ee606f18b0f21b4045c404cdb89cb.json",
-        "checksum": "sha256:1c3ea064e64e619d392f26355a4fdd17623ee606f18b0f21b4045c404cdb89cb",
-        "size": 9027
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.examples.host-tools-dashboard/d03a135a6c9fce6fa77e0a8824fc24d72be52b702b70febeeb46bb5442931513.json",
+        "checksum": "sha256:d03a135a6c9fce6fa77e0a8824fc24d72be52b702b70febeeb46bb5442931513",
+        "size": 12133
       }
     },
     {
@@ -634,7 +634,7 @@
     {
       "id": "com.oxideterm.preview.binary",
       "listedAt": "2026-10-05T04:31:45.000Z",
-      "latestReleaseAt": "2026-10-05T04:28:51Z",
+      "latestReleaseAt": "2026-12-06T06:53:35Z",
       "name": "Binary Inspector",
       "description": "Inspect ELF, Mach-O and PE metadata, sections and SHA-256 from file preview.",
       "author": "OxideTerm",
@@ -644,15 +644,15 @@
       "tags": [
         "preview"
       ],
-      "updatedAt": "2026-10-05T04:29:31.799Z",
-      "version": "0.1.0",
+      "updatedAt": "2026-12-06T06:53:35Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">2.2.0"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.binary/f95d091309b141d54b884defca05ea3e9c2ab6005ef10e8d41abc318c5f0a87b.json",
-        "checksum": "sha256:f95d091309b141d54b884defca05ea3e9c2ab6005ef10e8d41abc318c5f0a87b",
-        "size": 5028
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.binary/20ec37b84bfacf421023d434a3b14c6554de9572f68510213ef3f0f0de6458f1.json",
+        "checksum": "sha256:20ec37b84bfacf421023d434a3b14c6554de9572f68510213ef3f0f0de6458f1",
+        "size": 8046
       }
     },
     {
@@ -1788,17 +1788,17 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-10-19T14:47:04Z",
+      "updatedAt": "2026-12-06T06:53:34Z",
       "listedAt": "2026-10-19T14:48:37.817Z",
-      "latestReleaseAt": "2026-10-19T14:47:04Z",
-      "version": "0.1.0",
+      "latestReleaseAt": "2026-12-06T06:53:34Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">2.2.4"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.mqtt/9768515692e8e761667a8872ea49445a3b833b0acf961e7e1ae89064ccffd8cc.json",
-        "checksum": "sha256:9768515692e8e761667a8872ea49445a3b833b0acf961e7e1ae89064ccffd8cc",
-        "size": 4575
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.mqtt/08d7baad97f7b5179c00924f2f59b641c779cd2be6f48de9557a366d0fca41ac.json",
+        "checksum": "sha256:08d7baad97f7b5179c00924f2f59b641c779cd2be6f48de9557a366d0fca41ac",
+        "size": 7445
       }
     },
     {

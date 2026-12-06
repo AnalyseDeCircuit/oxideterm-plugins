@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:cedf236cc065b85059b0bba8a9f2a04d4ce2e8592d61bc8881fd61ad3d3c60bd",
+        "size": 277058
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:3d3876fdc6bad64277a076f41c4e5b87d370b27cd1e7367d17028728b41c0aa6",
+        "size": 157302
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:4a1fc42ab7438b398488b3697429d0776803a9224637de11d7f668d93916d4b8",
+        "size": 295357
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ee151983587113d5d73df994da9dcb02dfb2dc955df4ffa91b9f8a3913c8e0dc",
+        "size": 300708
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:1483dd3b4185d293843c53f88f03557a722bbf1900244d89b689d93b52948e6d",
+        "size": 327189
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:564b19bf8305b60cfaf21ab0b639a4793ff04a82b1abbbf5617a522001aece92",
+        "size": 294988
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:a964953fc2371e22ab8f136a5de1cf258e8d661860d042cc447a7fe7f49d4632",
+        "size": 170714
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/binary-preview-v0.1.1/binary-preview-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:5ef317325482aa0c05c9218a4a6585fbfdcc2e2f4f6895c9eec5760a1ce5479a",
+        "size": 311441
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:53:35Z"
+}
