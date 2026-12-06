@@ -56,10 +56,14 @@ jobs:
           HOST_SOURCE_TARGET=riscv64gc-unknown-linux-gnu node scripts/build-host-source.mjs ansible-inventory --package
       - uses: actions/upload-artifact@v4
         with:
-          name: host-sources-${{ matrix.os }}
-          path: |
-            plugins/tailscale-hosts/dist/*.zip
-            plugins/ansible-inventory/dist/*.zip
+          name: tailscale-hosts-${{ matrix.os }}
+          path: plugins/tailscale-hosts/dist/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Windows'
+        with:
+          name: ansible-inventory-${{ matrix.os }}
+          path: plugins/ansible-inventory/dist/*.zip
           if-no-files-found: error
 
   release:
@@ -70,5 +74,5 @@ jobs:
     uses: ./.github/workflows/publish-plugin.yml
     with:
       plugin: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'tailscale-hosts' || 'ansible-inventory' }}
-      artifacts: host-sources-*
+      artifacts: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'tailscale-hosts-*' || 'ansible-inventory-*' }}
       targets: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,loongarch64-unknown-linux-gnu,riscv64gc-unknown-linux-gnu,aarch64-pc-windows-msvc,x86_64-pc-windows-msvc' || 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,loongarch64-unknown-linux-gnu,riscv64gc-unknown-linux-gnu' }}
