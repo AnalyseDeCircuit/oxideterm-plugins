@@ -1,0 +1,42 @@
+{
+  "id": "com.oxideterm.ide.agent",
+  "name": "OxideTerm Remote Agent",
+  "description": "On-demand Linux remote agent binaries (x86_64 and aarch64 musl) uploaded to SSH hosts for fast remote IDE file operations.",
+  "author": "AnalyseDeCircuit",
+  "license": "GPL-3.0-only",
+  "tags": [
+    "remote-connections"
+  ],
+  "updatedAt": "2026-12-06T06:42:03Z",
+  "listedAt": "2026-12-06T06:42:18.665Z",
+  "latestReleaseAt": "2026-12-06T06:42:03Z",
+  "version": "1.0.0",
+  "engines": {
+    "oxideterm": ">2.5.0"
+  },
+  "minOxidetermVersion": "2.5.1",
+  "packages": [
+    {
+      "target": "any",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/remote-agent-v1.0.0/remote-agent-1.0.0-any.zip",
+      "checksum": "sha256:5bc7eb727d11afdcec65b8c6a65a2a28a598273052da28c542b9e9e143cc81f2",
+      "size": 1781104
+    }
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "engines": {
+        "oxideterm": ">2.5.0"
+      },
+      "packages": [
+        {
+          "target": "any",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/remote-agent-v1.0.0/remote-agent-1.0.0-any.zip",
+          "checksum": "sha256:5bc7eb727d11afdcec65b8c6a65a2a28a598273052da28c542b9e9e143cc81f2",
+          "size": 1781104
+        }
+      ]
+    }
+  ]
+}

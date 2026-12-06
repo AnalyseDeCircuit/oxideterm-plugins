@@ -1950,6 +1950,28 @@
         "checksum": "sha256:ffb804f98b6199349432a2b8285301ce5404781104cc20f2a1cf1a7370f76cad",
         "size": 4678
       }
+    },
+    {
+      "id": "com.oxideterm.ide.agent",
+      "name": "OxideTerm Remote Agent",
+      "description": "On-demand Linux remote agent binaries (x86_64 and aarch64 musl) uploaded to SSH hosts for fast remote IDE file operations.",
+      "author": "AnalyseDeCircuit",
+      "license": "GPL-3.0-only",
+      "tags": [
+        "remote-connections"
+      ],
+      "updatedAt": "2026-12-06T06:42:03Z",
+      "listedAt": "2026-12-06T06:42:18.665Z",
+      "latestReleaseAt": "2026-12-06T06:42:03Z",
+      "version": "1.0.0",
+      "engines": {
+        "oxideterm": ">2.5.0"
+      },
+      "history": {
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.ide.agent/a6119d16bc277fa4ebe9235304f5cf97e6863e6a69594020cd89e1d78bfe6b6b.json",
+        "checksum": "sha256:a6119d16bc277fa4ebe9235304f5cf97e6863e6a69594020cd89e1d78bfe6b6b",
+        "size": 1324
+      }
     }
   ]
 }
