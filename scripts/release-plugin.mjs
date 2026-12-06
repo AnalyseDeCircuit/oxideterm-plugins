@@ -286,7 +286,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fileURLToPath(import.me
       if(values['packages-dir']) {
         const prefix=path.basename(path.resolve(subject));
         for(const file of fs.readdirSync(values['packages-dir']).filter(file=>file.endsWith('.zip') && (file.startsWith(`${prefix}-${manifest.version}`) || file.startsWith(`${manifest.id}-${manifest.version}`)))) {
-          const match=file.match(/((?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-gnu|pc-windows-msvc))\.zip$/);
+          const match=file.match(/((?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-gnu|pc-windows-msvc)|(?:loongarch64|riscv64gc)-unknown-linux-gnu)\.zip$/);
           const target=match?.[1] ?? (file.endsWith('-any.zip') || manifest.runtime?.kind==='language' ? 'any' : undefined);
           if(!target) throw new Error('Cannot determine package target from filename');
           packages.push(`${target}=${path.join(values['packages-dir'],file)}`);
