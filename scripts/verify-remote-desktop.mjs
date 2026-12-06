@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { unzipSync } from 'fflate';
+import { assertElfBinaryMatchesTarget, hostTargetTriple, resolveRustBuildTarget } from './target-platform.mjs';
 
 const protocol = process.argv[2];
 if (!['rdp', 'vnc', 'spice'].includes(protocol)) throw new Error('Choose rdp, vnc or spice');
@@ -31,6 +32,12 @@ try {
   }
   const executable = path.join(temporary, archived.runtime.entry);
   fs.chmodSync(executable, 0o755);
+  const { target, isCross } = resolveRustBuildTarget(['REMOTE_DESKTOP_TARGET'], `+1.97.0-${hostTargetTriple()}`);
+  if (isCross) {
+    assertElfBinaryMatchesTarget(fs.readFileSync(executable), target);
+    console.log(`Verified cross-compiled ELF package ${packages[0]}`);
+    process.exit(0);
+  }
   // Exercise the executable extracted from the archive and the unchanged binary
   // framing contract. Engine tests separately exercise protocol negotiation.
   const child = spawn(executable, ['--stdio', '--fake'], { cwd: temporary, stdio: ['pipe', 'pipe', 'pipe'] });

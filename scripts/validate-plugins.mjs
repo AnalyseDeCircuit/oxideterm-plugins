@@ -49,6 +49,31 @@ for (const source of pluginDirectories) {
       }
     }
   }
+  if (manifest.contributes?.remoteAgents !== undefined) {
+    requireEngines(manifest.engines, manifest.id);
+    const remoteAgents = manifest.contributes.remoteAgents;
+    if (runtime !== undefined || manifest.main !== undefined
+      || (manifest.permissions?.capabilities ?? []).length
+      || Object.keys(manifest.contributes).some(key => key !== 'remoteAgents')
+      || !remoteAgents || typeof remoteAgents !== 'object' || Array.isArray(remoteAgents)
+      || !Number.isInteger(remoteAgents.compatibilityVersion) || remoteAgents.compatibilityVersion <= 0
+      || !remoteAgents.targets || typeof remoteAgents.targets !== 'object' || Array.isArray(remoteAgents.targets)) {
+      throw new Error(`${manifest.id}: expected a manifest-only remote-agent bundle`);
+    }
+    const targetEntries = Object.entries(remoteAgents.targets);
+    if (!targetEntries.length || targetEntries.length > 16) {
+      throw new Error(`${manifest.id}: invalid remoteAgents.targets count`);
+    }
+    for (const [targetName, binary] of targetEntries) {
+      if (!/^[a-z0-9_-]{1,64}$/.test(targetName)
+        || !binary || typeof binary !== 'object'
+        || typeof binary.path !== 'string' || binary.path.includes(':') || binary.path.includes('\\')
+        || path.posix.isAbsolute(binary.path) || binary.path.split('/').some(part => !part || part === '..' || part === '.')
+        || typeof binary.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(binary.sha256)) {
+        throw new Error(`${manifest.id}: invalid remoteAgents target entry ${targetName}`);
+      }
+    }
+  }
   if (runtime !== undefined) {
     requireText(runtime.kind, `${manifest.id}: runtime.kind`);
     requireText(runtime.entry, `${manifest.id}: runtime.entry`);

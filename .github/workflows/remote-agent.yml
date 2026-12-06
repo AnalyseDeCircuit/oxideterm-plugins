@@ -1,0 +1,63 @@
+name: Build Remote Agent plugin
+
+on:
+  push:
+    tags: ['remote-agent-v*']
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'OxideTerm git ref to build remote agent binaries from'
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout OxideTerm agent sources
+        uses: actions/checkout@v4
+        with:
+          repository: AnalyseDeCircuit/oxideterm
+          ref: ${{ inputs.source_ref || 'main' }}
+          path: upstream-oxideterm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream-oxideterm/agent -> target
+          key: remote-agent-plugin
+      - run: npm ci --ignore-scripts
+      - if: startsWith(github.ref, 'refs/tags/remote-agent-v')
+        run: node scripts/release-plugin.mjs prepare plugins/remote-agent
+      - name: Build static Linux musl remote agents
+        working-directory: upstream-oxideterm
+        run: ./scripts/build/build-agent.sh
+      - name: Package manifest-only remote-agent plugin
+        run: node scripts/build-remote-agent.mjs upstream-oxideterm/crates/oxideterm-gpui-app/resources/agents
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-agent-any
+          path: plugins/remote-agent/dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/remote-agent-v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-plugin.yml
+    with:
+      plugin: remote-agent
+      artifacts: remote-agent-any
+      targets: any

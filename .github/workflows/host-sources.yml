@@ -47,6 +47,13 @@ jobs:
       - run: node scripts/build-host-source.mjs tailscale-hosts --package
       - if: runner.os != 'Windows'
         run: node scripts/build-host-source.mjs ansible-inventory --package
+      - name: Package additional Linux architectures
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          HOST_SOURCE_TARGET=loongarch64-unknown-linux-gnu node scripts/build-host-source.mjs tailscale-hosts --package
+          HOST_SOURCE_TARGET=riscv64gc-unknown-linux-gnu node scripts/build-host-source.mjs tailscale-hosts --package
+          HOST_SOURCE_TARGET=loongarch64-unknown-linux-gnu node scripts/build-host-source.mjs ansible-inventory --package
+          HOST_SOURCE_TARGET=riscv64gc-unknown-linux-gnu node scripts/build-host-source.mjs ansible-inventory --package
       - uses: actions/upload-artifact@v4
         with:
           name: host-sources-${{ matrix.os }}
@@ -64,4 +71,4 @@ jobs:
     with:
       plugin: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'tailscale-hosts' || 'ansible-inventory' }}
       artifacts: host-sources-*
-      targets: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,aarch64-pc-windows-msvc,x86_64-pc-windows-msvc' || 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu' }}
+      targets: ${{ startsWith(github.ref, 'refs/tags/tailscale-hosts-v') && 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,loongarch64-unknown-linux-gnu,riscv64gc-unknown-linux-gnu,aarch64-pc-windows-msvc,x86_64-pc-windows-msvc' || 'aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,loongarch64-unknown-linux-gnu,riscv64gc-unknown-linux-gnu' }}

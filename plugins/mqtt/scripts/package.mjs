@@ -3,23 +3,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
+import { resolveRustBuildTarget } from '../../../scripts/target-platform.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const target = {
-  'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin',
-  'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu',
-  'win32-arm64': 'aarch64-pc-windows-msvc', 'win32-x64': 'x86_64-pc-windows-msvc',
-}[`${process.platform}-${process.arch}`];
-const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)?.[1];
-if (!target || target !== host) throw new Error('Build on a native runner matching the package target.');
+const { target, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['MQTT_TARGET']);
 // Use the marketplace's existing preparation and immutable-package conventions.
 execFileSync(process.execPath, [path.resolve(root, '../../scripts/release-plugin.mjs'), 'prepare', root], { stdio: 'inherit' });
 execFileSync(process.execPath, ['scripts/check.mjs'], { cwd: root, stdio: 'inherit' });
-execFileSync('cargo', ['build', '--release', '--locked'], { cwd: root, stdio: 'inherit' });
-const binary = `oxideterm-mqtt${process.platform === 'win32' ? '.exe' : ''}`;
+execFileSync('cargo', ['build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
+const binary = `oxideterm-mqtt${isWindows ? '.exe' : ''}`;
 fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
-fs.copyFileSync(path.join(root, 'target/release', binary), path.join(root, 'bin', binary));
-if (process.platform !== 'win32') fs.chmodSync(path.join(root, 'bin', binary), 0o755);
+fs.copyFileSync(path.join(root, 'target', releaseSubdir, binary), path.join(root, 'bin', binary));
+if (!isWindows) fs.chmodSync(path.join(root, 'bin', binary), 0o755);
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
 manifest.runtime.entry = `bin/${binary}`;
 const files = { 'plugin.json': strToU8(JSON.stringify(manifest, null, 2) + '\n') };

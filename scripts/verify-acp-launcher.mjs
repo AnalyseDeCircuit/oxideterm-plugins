@@ -6,12 +6,13 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { unzipSync } from 'fflate';
+import { assertElfBinaryMatchesTarget, resolveRustBuildTarget } from './target-platform.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
 const root = path.join(repository, 'plugins', plugin);
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
-const target = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)[1];
+const { target, isCross, isWindows } = resolveRustBuildTarget(['ACP_TARGET']);
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oxideterm ACP launcher '));
 let child;
 let closed;
@@ -24,7 +25,12 @@ try {
   assert.deepEqual(packaged.engines, manifest.engines);
   assert.deepEqual(packaged.tags, ['acp']);
   assert.equal(packaged.runtime.kind, 'acp');
-  assert.equal(packaged.runtime.entry, `bin/${plugin}${process.platform === 'win32' ? '.exe' : ''}`);
+  assert.equal(packaged.runtime.entry, `bin/${plugin}${isWindows ? '.exe' : ''}`);
+  if (isCross) {
+    assertElfBinaryMatchesTarget(files[packaged.runtime.entry], target);
+    console.log(`Verified cross-compiled ELF package ${plugin}-${manifest.version}-${target}.zip`);
+    process.exit(0);
+  }
   for (const [name, bytes] of Object.entries(files)) {
     if (name.startsWith('/') || name.includes('\\') || name.split('/').includes('..')) throw new Error('Invalid package path');
     const destination = path.join(temporary, name);

@@ -2,33 +2,29 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
+import { hostTargetTriple, resolveRustBuildTarget } from './target-platform.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
 if (!['rdp', 'vnc', 'mosh', 'spice', 'et'].includes(plugin)) throw new Error('Choose rdp, vnc, mosh, spice or et');
 const root = path.join(repository, 'plugins', plugin);
-const target = {
-  'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin',
-  'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu',
-  'win32-arm64': 'aarch64-pc-windows-msvc', 'win32-x64': 'x86_64-pc-windows-msvc',
-}[`${process.platform}-${process.arch}`];
-if (!target) throw new Error('Unsupported native runner');
-const toolchain = `+1.97.0-${target}`;
-const rustHost = execFileSync('rustc', [toolchain, '-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)?.[1];
-if (rustHost !== target || (process.env.REMOTE_DESKTOP_TARGET && process.env.REMOTE_DESKTOP_TARGET !== target)) {
-  throw new Error('Build and verify on a native runner matching the target');
+const hostTarget = hostTargetTriple();
+if (!hostTarget) throw new Error('Unsupported native runner');
+const toolchain = `+1.97.0-${hostTarget}`;
+const { target, isCross, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['REMOTE_DESKTOP_TARGET'], toolchain);
+if (!isCross) {
+  execFileSync('cargo', [toolchain, 'test', '--locked'], { cwd: root, env, stdio: 'inherit' });
 }
-execFileSync('cargo', [toolchain, 'test', '--locked'], { cwd: root, stdio: 'inherit' });
-execFileSync('cargo', [toolchain, 'build', '--release', '--locked'], { cwd: root, stdio: 'inherit' });
+execFileSync('cargo', [toolchain, 'build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
 const metadata = JSON.parse(execFileSync('cargo', [toolchain, 'metadata', '--locked', '--format-version', '1', '--filter-platform', target], {
-  cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
+  cwd: root, env, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
 }));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8'));
-const binary = `oxideterm-${plugin}-helper${process.platform === 'win32' ? '.exe' : ''}`;
+const binary = `oxideterm-${plugin}-helper${isWindows ? '.exe' : ''}`;
 manifest.runtime.entry = `bin/${binary}`;
 const files = { 'plugin.json': strToU8(JSON.stringify(manifest, null, 2) + '\n') };
 // Cargo may use a shared target directory for local native builds.
-files[manifest.runtime.entry] = [fs.readFileSync(path.join(metadata.target_directory, 'release', binary)), {
+files[manifest.runtime.entry] = [fs.readFileSync(path.join(metadata.target_directory, releaseSubdir, binary)), {
   os: 3, attrs: (0o100755 << 16) >>> 0,
 }];
 for (const name of ['LICENSE', 'README.md', 'README.en.md']) files[name] = strToU8(fs.readFileSync(path.join(root, name), 'utf8'));

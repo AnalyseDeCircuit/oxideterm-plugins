@@ -2,15 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
+import { resolveRustBuildTarget } from '../../../scripts/target-platform.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const target = { 'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu', 'win32-arm64': 'aarch64-pc-windows-msvc', 'win32-x64': 'x86_64-pc-windows-msvc' }[`${process.platform}-${process.arch}`];
-const rustHost = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)?.[1];
-if (!target || target !== rustHost || (process.env.SQLITE_PREVIEW_TARGET && process.env.SQLITE_PREVIEW_TARGET !== target)) throw new Error('Use a native runner matching the package target');
-execFileSync('cargo', ['build', '--release', '--locked'], { cwd: root, stdio: 'inherit' });
-const binary = process.platform === 'win32' ? 'sqlite-preview.exe' : 'sqlite-preview';
-fs.copyFileSync(path.join(root, 'target/release', binary), path.join(root, 'bin', binary));
-if (process.platform !== 'win32') fs.chmodSync(path.join(root, 'bin', binary), 0o755);
+const { target, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['SQLITE_PREVIEW_TARGET']);
+execFileSync('cargo', ['build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
+const binary = isWindows ? 'sqlite-preview.exe' : 'sqlite-preview';
+fs.copyFileSync(path.join(root, 'target', releaseSubdir, binary), path.join(root, 'bin', binary));
+if (!isWindows) fs.chmodSync(path.join(root, 'bin', binary), 0o755);
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
 manifest.runtime.entry = `bin/${binary}`;
 if (process.argv.includes('--local')) {

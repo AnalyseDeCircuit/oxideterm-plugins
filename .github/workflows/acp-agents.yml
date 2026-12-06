@@ -46,8 +46,50 @@ jobs:
           path: plugins/${{ matrix.plugin }}/dist/*.zip
           if-no-files-found: error
 
+  package-linux-cross:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(startsWith(github.ref, 'refs/tags/codex-acp-v') && '["codex-acp"]' || startsWith(github.ref, 'refs/tags/claude-code-acp-v') && '["claude-code-acp"]' || startsWith(github.ref, 'refs/tags/opencode-acp-v') && '["opencode-acp"]' || startsWith(github.ref, 'refs/tags/antigravity-acp-v') && '["antigravity-acp"]' || startsWith(github.ref, 'refs/tags/grok-acp-v') && '["grok-acp"]' || startsWith(github.ref, 'refs/tags/cursor-acp-v') && '["cursor-acp"]' || startsWith(github.ref, 'refs/tags/copilot-acp-v') && '["copilot-acp"]' || startsWith(github.ref, 'refs/tags/qwen-code-acp-v') && '["qwen-code-acp"]' || startsWith(github.ref, 'refs/tags/kimi-acp-v') && '["kimi-acp"]' || '["codex-acp","claude-code-acp","opencode-acp","antigravity-acp","grok-acp","cursor-acp","copilot-acp","qwen-code-acp","kimi-acp"]') }}
+        platform:
+          - { image: 'debian:testing', target: loongarch64-unknown-linux-gnu, gnu: loongarch64-linux-gnu }
+          - { image: 'debian:trixie', target: riscv64gc-unknown-linux-gnu, gnu: riscv64-linux-gnu }
+    runs-on: ubuntu-22.04
+    container:
+      image: ${{ matrix.platform.image }}
+    env:
+      ACP_TARGET: ${{ matrix.platform.target }}
+    steps:
+      - name: Install Linux cross-compilation tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc-${{ matrix.platform.gnu }} binutils-${{ matrix.platform.gnu }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Rust cross-compilation toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.1-x86_64-unknown-linux-gnu --target ${{ matrix.platform.target }}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugins/${{ matrix.plugin }}
+          key: acp-cross-${{ matrix.platform.target }}
+      - run: npm ci --ignore-scripts
+      - run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
+      - run: node scripts/build-acp-agent.mjs ${{ matrix.plugin }}
+      - run: node scripts/verify-acp-agent.mjs ${{ matrix.plugin }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plugin }}-${{ matrix.platform.target }}
+          path: plugins/${{ matrix.plugin }}/dist/*.zip
+          if-no-files-found: error
+
   release:
-    needs: package
+    needs: [package, package-linux-cross]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -75,7 +117,7 @@ jobs:
           if (!name) throw new Error('Unknown ACP plugin release tag');
           const manifest = JSON.parse(fs.readFileSync(`plugins/${name}/plugin.json`));
           if (tag !== `${name}-v${manifest.version}`) throw new Error('Release tag and manifest version differ');
-          const targets = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'];
+          const targets = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'loongarch64-unknown-linux-gnu', 'riscv64gc-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'];
           const catalog = readCatalog();
           const updated = recordRelease(catalog, manifest, `https://github.com/${process.env.GH_REPO}/releases/download/${tag}`, targets.map(target => `${target}=dist/acp/${name}-${manifest.version}-${target}.zip`));
           fs.writeFileSync('dist/acp/catalog-entry.json', JSON.stringify(updated.plugins.find(entry => entry.id === manifest.id), null, 2) + '\n');

@@ -55,8 +55,48 @@ jobs:
           path: plugins/sqlite-preview/dist/*.zip
           if-no-files-found: error
 
+  package-linux-cross:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'debian:testing', target: loongarch64-unknown-linux-gnu, target_us: loongarch64_unknown_linux_gnu, gnu: loongarch64-linux-gnu }
+          - { image: 'debian:trixie', target: riscv64gc-unknown-linux-gnu, target_us: riscv64gc_unknown_linux_gnu, gnu: riscv64-linux-gnu }
+    runs-on: ubuntu-22.04
+    container:
+      image: ${{ matrix.image }}
+    env:
+      SQLITE_PREVIEW_TARGET: ${{ matrix.target }}
+    steps:
+      - name: Install Linux cross-compilation tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc-${{ matrix.gnu }} binutils-${{ matrix.gnu }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Rust cross-compilation toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.1-x86_64-unknown-linux-gnu --target ${{ matrix.target }}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CC_${{ matrix.target_us }}=${{ matrix.gnu }}-gcc" >> "$GITHUB_ENV"
+          echo "AR_${{ matrix.target_us }}=${{ matrix.gnu }}-ar" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - if: startsWith(github.ref, 'refs/tags/sqlite-preview-v')
+        run: node scripts/release-plugin.mjs prepare plugins/sqlite-preview
+      - run: node plugins/sqlite-preview/scripts/build.mjs
+      - run: node plugins/sqlite-preview/scripts/verify-package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-preview-${{ matrix.target }}
+          path: plugins/sqlite-preview/dist/*.zip
+          if-no-files-found: error
+
   release:
-    needs: package
+    needs: [package, package-linux-cross]
     if: startsWith(github.ref, 'refs/tags/sqlite-preview-v')
     permissions:
       contents: write

@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { unzipSync } from 'fflate';
+import { assertElfBinaryMatchesTarget, resolveRustBuildTarget } from './target-platform.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
@@ -16,7 +17,7 @@ if (['opencode-acp', 'antigravity-acp', 'grok-acp', 'cursor-acp', 'copilot-acp',
 if (!['codex-acp', 'claude-code-acp'].includes(plugin)) throw new Error('Unknown ACP plugin');
 const root = path.join(repository, 'plugins', plugin);
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8'));
-const target = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)[1];
+const { target, isCross, isWindows } = resolveRustBuildTarget(['ACP_TARGET']);
 const archive = path.join(root, 'dist', `${plugin}-${manifest.version}-${target}.zip`);
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oxideterm ACP package '));
 let child;
@@ -35,7 +36,12 @@ try {
   assert.deepEqual(packaged.engines, manifest.engines);
   assert.deepEqual(packaged.tags, ['acp']);
   assert.equal(packaged.runtime.kind, 'acp');
-  assert.equal(packaged.runtime.entry, `bin/${plugin}${process.platform === 'win32' ? '.exe' : ''}`);
+  assert.equal(packaged.runtime.entry, `bin/${plugin}${isWindows ? '.exe' : ''}`);
+  if (isCross) {
+    assertElfBinaryMatchesTarget(fs.readFileSync(path.join(temporary, packaged.runtime.entry)), target);
+    console.log(`Verified cross-compiled ELF package ${path.basename(archive)}`);
+    process.exit(0);
+  }
   execFileSync('cargo', ['build', '--locked', '-p', 'oxideterm-acp-adapter', '--example', 'fixture'], { cwd: root, stdio: 'inherit' });
   const fixture = path.join(root, 'target/debug/examples', `fixture${process.platform === 'win32' ? '.exe' : ''}`);
   child = spawn(path.join(temporary, packaged.runtime.entry), ['--command', fixture], { stdio: ['pipe', 'pipe', 'pipe'] });

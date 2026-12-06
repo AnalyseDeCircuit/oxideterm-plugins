@@ -39,6 +39,11 @@ jobs:
           architecture: ${{ matrix.arch }}
       - run: npm ci --ignore-scripts
       - run: node --test scripts/host-tools-dashboard.test.mjs
+      - name: Package additional Linux architectures
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          DASHBOARD_TARGET=loongarch64-unknown-linux-gnu node scripts/build-dashboard.mjs
+          DASHBOARD_TARGET=riscv64gc-unknown-linux-gnu node scripts/build-dashboard.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: dashboard-${{ matrix.os }}
@@ -81,7 +86,7 @@ jobs:
           const manifest = JSON.parse(fs.readFileSync(`${root}/plugin.json`));
           const tag = `host-tools-dashboard-v${manifest.version}`;
           const catalog = readCatalog();
-          const targets = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu', 'aarch64-pc-windows-msvc', 'x86_64-pc-windows-msvc'];
+          const targets = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu', 'loongarch64-unknown-linux-gnu', 'riscv64gc-unknown-linux-gnu', 'aarch64-pc-windows-msvc', 'x86_64-pc-windows-msvc'];
           const updated = recordRelease(catalog, manifest, `https://github.com/${process.env.GH_REPO}/releases/download/${tag}`, targets.map(target => `${target}=dist/dashboard/host-tools-dashboard-${manifest.version}-${target}.zip`));
           const entry = updated.plugins.find(plugin => plugin.id === manifest.id);
           entry.name = manifest.name;

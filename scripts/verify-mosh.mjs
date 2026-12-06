@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { unzipSync } from 'fflate';
+import { assertElfBinaryMatchesTarget, hostTargetTriple, resolveRustBuildTarget } from './target-platform.mjs';
 
 const root = path.resolve(import.meta.dirname, '..', 'plugins', 'mosh');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
@@ -30,6 +31,12 @@ try {
   }
   const executable = path.join(directory, archived.runtime.entry);
   fs.chmodSync(executable, 0o755);
+  const { target, isCross } = resolveRustBuildTarget(['REMOTE_DESKTOP_TARGET'], `+1.97.0-${hostTargetTriple()}`);
+  if (isCross) {
+    assertElfBinaryMatchesTarget(fs.readFileSync(executable), target);
+    console.log(`Verified cross-compiled ELF package ${packages[0]}`);
+    process.exit(0);
+  }
   child = spawn(executable, ['--verify-stdio'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const ended = new Promise((resolve, reject) => {
     child.on('error', reject);

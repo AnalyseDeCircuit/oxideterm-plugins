@@ -2,30 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
+import { resolveRustBuildTarget } from './target-platform.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
 if (!['codex-acp', 'claude-code-acp', 'opencode-acp', 'antigravity-acp', 'grok-acp', 'cursor-acp', 'copilot-acp', 'qwen-code-acp', 'kimi-acp'].includes(plugin)) throw new Error('Unknown ACP plugin');
 const launcher = ['opencode-acp', 'antigravity-acp', 'grok-acp', 'cursor-acp', 'copilot-acp', 'qwen-code-acp', 'kimi-acp'].includes(plugin);
 const root = path.join(repository, 'plugins', plugin);
-const target = {
-  'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin',
-  'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu',
-  'win32-arm64': 'aarch64-pc-windows-msvc', 'win32-x64': 'x86_64-pc-windows-msvc',
-}[`${process.platform}-${process.arch}`];
-const rustHost = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)?.[1];
-if (!target || rustHost !== target || (process.env.ACP_TARGET && process.env.ACP_TARGET !== target)) {
-  throw new Error('Build and verify on a native runner matching the target');
+const { target, isCross, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['ACP_TARGET']);
+if (!isCross) {
+  execFileSync('cargo', launcher
+    ? ['test', '--locked', '--manifest-path', path.join(repository, 'crates/oxideterm-acp-launcher/Cargo.toml')]
+    : ['test', '--locked', '-p', 'oxideterm-acp-adapter'], { cwd: root, env, stdio: 'inherit' });
 }
-execFileSync('cargo', launcher
-  ? ['test', '--locked', '--manifest-path', path.join(repository, 'crates/oxideterm-acp-launcher/Cargo.toml')]
-  : ['test', '--locked', '-p', 'oxideterm-acp-adapter'], { cwd: root, stdio: 'inherit' });
-execFileSync('cargo', ['build', '--release', '--locked'], { cwd: root, stdio: 'inherit' });
+execFileSync('cargo', ['build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8'));
-const binary = `${plugin}${process.platform === 'win32' ? '.exe' : ''}`;
+const binary = `${plugin}${isWindows ? '.exe' : ''}`;
 manifest.runtime.entry = `bin/${binary}`;
 const files = { 'plugin.json': strToU8(JSON.stringify(manifest, null, 2) + '\n') };
-files[manifest.runtime.entry] = [fs.readFileSync(path.join(root, 'target/release', binary)), {
+files[manifest.runtime.entry] = [fs.readFileSync(path.join(root, 'target', releaseSubdir, binary)), {
   os: 3, attrs: (0o100755 << 16) >>> 0,
 }];
 for (const name of ['LICENSE', 'README.md', 'README.en.md']) files[name] = strToU8(fs.readFileSync(path.join(root, name), 'utf8'));

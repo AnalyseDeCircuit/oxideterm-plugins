@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
+import { resolveScriptPackageTarget } from './target-platform.mjs';
 
 const slug = process.argv[2];
 if (!['tailscale-hosts', 'ansible-inventory'].includes(slug)) throw new Error('Choose tailscale-hosts or ansible-inventory');
@@ -11,10 +12,10 @@ fs.copyFileSync(path.join(repo, 'packages/host-sources/runtime.cjs'), path.join(
 fs.copyFileSync(path.join(repo, 'packages/host-sources/client.cjs'), path.join(root, 'generated/client.cjs'));
 fs.chmodSync(path.join(root, 'bin/plugin'), 0o755);
 if (process.argv.includes('--package')) {
-  const target = { 'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu', 'win32-x64': 'x86_64-pc-windows-msvc', 'win32-arm64': 'aarch64-pc-windows-msvc' }[`${process.platform}-${process.arch}`];
-  if (!target || (process.platform === 'win32' && slug !== 'tailscale-hosts')) throw new Error('Unsupported host source platform');
+  const { target, isWindows } = resolveScriptPackageTarget(['HOST_SOURCE_TARGET']);
+  if (isWindows && slug !== 'tailscale-hosts') throw new Error('Unsupported host source platform');
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json')));
-  if (process.platform === 'win32') manifest.runtime.entry = 'bin/plugin.cmd';
+  if (isWindows) manifest.runtime.entry = 'bin/plugin.cmd';
   if (process.argv.includes('--local')) {
     manifest.version += '-local.1';
     manifest.engines.oxideterm = '>=2.2.0';

@@ -41,8 +41,48 @@ jobs:
           name: inspection-${{ matrix.plugin }}-${{ matrix.platform.target }}
           path: plugins/${{ matrix.plugin }}/dist/*.zip
           if-no-files-found: error
+
+  build-linux-cross:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(startsWith(github.ref, 'refs/tags/certificate-preview-v') && '["certificate-preview"]' || startsWith(github.ref, 'refs/tags/binary-preview-v') && '["binary-preview"]' || '["certificate-preview","binary-preview"]') }}
+        platform:
+          - { image: 'debian:testing', target: loongarch64-unknown-linux-gnu, gnu: loongarch64-linux-gnu }
+          - { image: 'debian:trixie', target: riscv64gc-unknown-linux-gnu, gnu: riscv64-linux-gnu }
+    runs-on: ubuntu-22.04
+    container:
+      image: ${{ matrix.platform.image }}
+    env:
+      INSPECTION_TARGET: ${{ matrix.platform.target }}
+    steps:
+      - name: Install Linux cross-compilation tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc-${{ matrix.platform.gnu }} binutils-${{ matrix.platform.gnu }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Rust cross-compilation toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.1-x86_64-unknown-linux-gnu --target ${{ matrix.platform.target }}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
+      - run: node scripts/build-inspection-plugin.mjs ${{ matrix.plugin }}
+      - run: node scripts/verify-inspection-plugin.mjs ${{ matrix.plugin }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inspection-${{ matrix.plugin }}-${{ matrix.platform.target }}
+          path: plugins/${{ matrix.plugin }}/dist/*.zip
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, build-linux-cross]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
