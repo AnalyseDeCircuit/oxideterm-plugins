@@ -7,8 +7,10 @@ import { resolveRustBuildTarget } from '../../../scripts/target-platform.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { target, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['MQTT_TARGET']);
-// Use the marketplace's existing preparation and immutable-package conventions.
-execFileSync(process.execPath, [path.resolve(root, '../../scripts/release-plugin.mjs'), 'prepare', root], { stdio: 'inherit' });
+// Use the marketplace's existing preparation and immutable-package conventions when preparing a release.
+if (process.argv.includes('--prepare')) {
+  execFileSync(process.execPath, [path.resolve(root, '../../scripts/release-plugin.mjs'), 'prepare', root], { stdio: 'inherit' });
+}
 execFileSync(process.execPath, ['scripts/check.mjs'], { cwd: root, stdio: 'inherit' });
 execFileSync('cargo', ['build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
 const binary = `oxideterm-mqtt${isWindows ? '.exe' : ''}`;

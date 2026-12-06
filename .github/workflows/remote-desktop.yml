@@ -57,7 +57,8 @@ jobs:
         with:
           workspaces: plugins/${{ matrix.plugin }}
       - run: npm ci --ignore-scripts
-      - run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
       - run: node scripts/build-remote-desktop.mjs ${{ matrix.plugin }}
       - name: Verify native package
         shell: bash
@@ -97,7 +98,7 @@ jobs:
           dpkg --add-architecture ${{ matrix.platform.deb_arch }}
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git pkg-config cmake perl \
+            build-essential ca-certificates curl git pkg-config cmake perl \
             gcc-${{ matrix.platform.gnu }} g++-${{ matrix.platform.gnu }} binutils-${{ matrix.platform.gnu }} \
             libasound2-dev:${{ matrix.platform.deb_arch }} libssl-dev:${{ matrix.platform.deb_arch }} libdbus-1-dev:${{ matrix.platform.deb_arch }}
       - uses: actions/checkout@v4
@@ -116,7 +117,8 @@ jobs:
           workspaces: plugins/${{ matrix.plugin }}
           key: remote-desktop-cross-${{ matrix.platform.target }}
       - run: npm ci --ignore-scripts
-      - run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
       - run: node scripts/build-remote-desktop.mjs ${{ matrix.plugin }}
       - name: Verify cross-compiled ELF package
         shell: bash
