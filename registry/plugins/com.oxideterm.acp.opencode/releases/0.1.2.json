@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:7885b7a58ad4e29d48fea3108cd104bce053bb3ac1488d32efe2c8b32a94acc5",
+        "size": 268351
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:e01bf61a838d734c140966a63a0da28dc794a06a9ab136009549c4dd50302594",
+        "size": 284569
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:76e866a85ee4a128b8f88a59abcd76a083cf4a596859dbae989c9c1400734846",
+        "size": 298915
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:994a3a8859153fd113d0a59398f8f0f6e514f88f45ca788b4d1ac5d1c750de6d",
+        "size": 284590
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:778a3143a20637bc1e38afa5e4311d32e19007f69cf642633c70634adb02d7c7",
+        "size": 289031
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:3b985228dd3baee2964d611ff74dd486df9886b8225f264a524c294d827989f3",
+        "size": 301640
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:ec5c7a6b520c54ed12e6c07ec8b3d21449c2ccfc67e86450a1f4eb12852a89b0",
+        "size": 194813
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/opencode-acp-v0.1.2/opencode-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:c22274578b0971b1658dd9486722a88d3eea20d62bce8dba9fb3a28d00c30fe0",
+        "size": 181567
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:16:30Z"
+}

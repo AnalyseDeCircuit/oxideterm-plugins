@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.2.1"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:32ea0809d8ab5eda236fcb9caea97f2549c53f251bcb37c28651aa2c35406a19",
+        "size": 1770853
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:1ac732f5d3566623d9f8c81db4662953edb31ae414bf48318243d29085d62666",
+        "size": 1813146
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:84a99a0115ffd27abcc732d0bc46ba21efc2c4c5e77bd12f6835aea91870114a",
+        "size": 2011158
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:17fbe444a17ab0a81282e5137ec8ba0ac649e9a7d06ef3d426caf2ede68d77a3",
+        "size": 1863197
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:bee74f9a647ef1fa963c2c987c4e623874492b22426ea41258922f2798525739",
+        "size": 1840548
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:c9449b9a94c0ee14f1d26ea1c78024a78f810664963187e027a7b4b2b862fcca",
+        "size": 1937871
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:01eef05fdb703bdf44a8f119ab30f2f2a5dc0ba8e2237fa2a95e6b2b25af821e",
+        "size": 1566524
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/claude-code-acp-v0.1.1/claude-code-acp-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:871756f53894ab7127029d480e8d568bfe44ee41ea9c6ab75641ffaf69e9858d",
+        "size": 1460704
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:16:04Z"
+}
