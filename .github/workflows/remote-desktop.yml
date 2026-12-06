@@ -97,7 +97,7 @@ jobs:
         run: |
           dpkg --add-architecture ${{ matrix.platform.deb_arch }}
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential ca-certificates curl git pkg-config cmake perl \
             gcc-${{ matrix.platform.gnu }} g++-${{ matrix.platform.gnu }} binutils-${{ matrix.platform.gnu }} \
             libasound2-dev:${{ matrix.platform.deb_arch }} libssl-dev:${{ matrix.platform.deb_arch }} libdbus-1-dev:${{ matrix.platform.deb_arch }}
