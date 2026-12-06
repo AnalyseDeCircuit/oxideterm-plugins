@@ -1,0 +1,159 @@
+{
+  "id": "com.oxideterm.terminal.et",
+  "name": "Eternal Terminal",
+  "description": "Persistent Eternal Terminal connections with automatic IP-roaming reconnection, full scrollback, tmux -CC, and port forwarding.",
+  "author": "OxideTerm",
+  "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/et",
+  "license": "GPL-3.0-only",
+  "tags": [
+    "remote-connections"
+  ],
+  "updatedAt": "2026-12-06T13:13:29Z",
+  "listedAt": "2026-12-03T17:01:47.253Z",
+  "latestReleaseAt": "2026-12-06T13:13:29Z",
+  "version": "0.1.0",
+  "engines": {
+    "oxideterm": ">2.5.0"
+  },
+  "minOxidetermVersion": "2.5.1",
+  "packages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-apple-darwin.zip",
+      "checksum": "sha256:4dea6bbf7c920c09353766766532b5327bb2ad52e77ba2d0d3c53146676eefe6",
+      "size": 762252
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-apple-darwin.zip",
+      "checksum": "sha256:f797b0bd95ef83912b5220ecb04490a6d3effb2df5e8113ab94348af9e5d898a",
+      "size": 795887
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-unknown-linux-gnu.zip",
+      "checksum": "sha256:ffd7a82fb5a6ec1c0ec9774f00bd8d64e67d963f726877a100e8afe17ebf088d",
+      "size": 832857
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-unknown-linux-gnu.zip",
+      "checksum": "sha256:76813ea8f5d535f62ad81aae18608d88b8c1d1049957ef738ceb1671df9bc038",
+      "size": 800021
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-pc-windows-msvc.zip",
+      "checksum": "sha256:21d933f5b234b281e119101a94fd6eacf2806163aaf03c1f6b9670db5d3512d5",
+      "size": 624157
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-pc-windows-msvc.zip",
+      "checksum": "sha256:bd0e8d30c0a0929da80a38fa733e770989e95b938e7fc9a7fcdf99b2965623e5",
+      "size": 558819
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.0",
+      "engines": {
+        "oxideterm": ">2.5.0"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-apple-darwin.zip",
+          "checksum": "sha256:4dea6bbf7c920c09353766766532b5327bb2ad52e77ba2d0d3c53146676eefe6",
+          "size": 762252
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-apple-darwin.zip",
+          "checksum": "sha256:f797b0bd95ef83912b5220ecb04490a6d3effb2df5e8113ab94348af9e5d898a",
+          "size": 795887
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:ffd7a82fb5a6ec1c0ec9774f00bd8d64e67d963f726877a100e8afe17ebf088d",
+          "size": 832857
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:76813ea8f5d535f62ad81aae18608d88b8c1d1049957ef738ceb1671df9bc038",
+          "size": 800021
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:21d933f5b234b281e119101a94fd6eacf2806163aaf03c1f6b9670db5d3512d5",
+          "size": 624157
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.0/et-0.1.0-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:bd0e8d30c0a0929da80a38fa733e770989e95b938e7fc9a7fcdf99b2965623e5",
+          "size": 558819
+        }
+      ]
+    },
+    {
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">2.5.0"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-aarch64-apple-darwin.zip",
+          "checksum": "sha256:ce372679bc09b7eeb9e0011212d5b2fd458dce83aeef9a80e81457c5752ca24b",
+          "size": 762252
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-x86_64-apple-darwin.zip",
+          "checksum": "sha256:ea97ab7b4a511d074d9c5ce3af30e2dae567101e8cd09cb8f3615103c291b6bd",
+          "size": 795887
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:b8d0f106b113d519ae125a1a87811648e6ece8a5ee0853f1146191b1d2dd2366",
+          "size": 832857
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:f6e023fa6d89782e6ee986bee32b8cfa4029eac46360defeea12a3e879963e26",
+          "size": 800021
+        },
+        {
+          "target": "loongarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-loongarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:f252d190af7643f1d370efaa56c1021af4602ed2be0af25f4e4be16fe0f68325",
+          "size": 801968
+        },
+        {
+          "target": "riscv64gc-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+          "checksum": "sha256:fbe0a44ccdec3c994f049b32e285179ab1b6d15f68af36f836069fe9a2f9381b",
+          "size": 843543
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:f96b67aebf64b1bbb7d9d12ab9015b7b15cea62a9ecb78f79b54e8d9863cad7e",
+          "size": 624156
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/et-v0.1.1/et-0.1.1-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:2cc91fab5209751657ee96a2c4792bacc0cbd2f2dfb23c8c5347a5dedc9dbd14",
+          "size": 558819
+        }
+      ]
+    }
+  ]
+}

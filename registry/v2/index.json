@@ -1938,17 +1938,17 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-03T17:01:23Z",
+      "updatedAt": "2026-12-06T13:13:29Z",
       "listedAt": "2026-12-03T17:01:47.253Z",
-      "latestReleaseAt": "2026-12-03T17:01:23Z",
-      "version": "0.1.0",
+      "latestReleaseAt": "2026-12-06T13:13:29Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">2.5.0"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.terminal.et/ffb804f98b6199349432a2b8285301ce5404781104cc20f2a1cf1a7370f76cad.json",
-        "checksum": "sha256:ffb804f98b6199349432a2b8285301ce5404781104cc20f2a1cf1a7370f76cad",
-        "size": 4678
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.terminal.et/ec0537f21dd2e558f7509495a8e46655cdf8bec1580cc6ee0edfecb38266c8d7.json",
+        "checksum": "sha256:ec0537f21dd2e558f7509495a8e46655cdf8bec1580cc6ee0edfecb38266c8d7",
+        "size": 7508
       }
     },
     {
