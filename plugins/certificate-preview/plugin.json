@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.preview.certificate",
   "name": "Certificate Viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Inspect certificates in PEM and DER files without displaying private keys.",
   "author": "OxideTerm",
   "license": "MIT",
