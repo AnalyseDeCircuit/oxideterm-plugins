@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.terminal.mosh",
   "name": "Mosh",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Mosh roaming connections with OxideTerm's native terminal and local input prediction.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",
