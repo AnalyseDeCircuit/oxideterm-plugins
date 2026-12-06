@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">2.2.0"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:646e67e246508ba7c750ce0e0cf4b568cd93e7aad8928231f11ce4393ceb0456",
+        "size": 1218216
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:9e58b7938f49bfafd4d0c686b12da89e932a344c7a2df37385c2a6a076859cdf",
+        "size": 1036099
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:2b8cf2856c8b3a8c206dcf254cdf598462a7bf8c4fe10b714065ee42e4662c66",
+        "size": 1332309
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:117c2cec589a76946e87a73bb8dedc6a7a279bb76a54901fc4f6e1860c3cbf23",
+        "size": 1539514
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:57c8ee74f6a57751aeb0894b5aaaf483eb74f52620a310521b5b38033b036a05",
+        "size": 1367397
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:9bbd62a375408d436d8f09c0bccd3adbce97851ca3bfefc6ad1f6e936b33bcc8",
+        "size": 1292785
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:edb97ee6e74d9ef0e14c434ef20137225981adebaf1b2cd11f57dce9de0898d6",
+        "size": 1169955
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/sqlite-preview-v0.1.1/sqlite-preview-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:7390b64bdd02fb073694cf24fb6ac32cc0b5939a8af59fae141681eb62a98ac5",
+        "size": 1368100
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T06:49:13Z"
+}
