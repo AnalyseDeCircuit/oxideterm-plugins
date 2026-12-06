@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:214c625df0a6fc54fca3402ee6678e869d50a0eb7dd7cfcea137ec54586f48a5",
+        "size": 268411
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:001abc7918e8eb0bb12e5368f698209318c85387b93355c6bb5607ed8097b0a2",
+        "size": 284598
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:7bcfb77897f77bd603f18db01ca4d533c44b95c97c1b24a413031c6f17ca37d3",
+        "size": 298968
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:d7b80abcec8654dde23642fd27d92ef116a93ece051468ae1e10d904811b863a",
+        "size": 284651
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:5c277c05885cb17bf11ef1875187615ceb975ed7c2214164d4fcc2237f11cedc",
+        "size": 289085
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:1a8308267994c53f48d8534b822eb2b49cdb07e4fa2be0ea32b2062ce194cf3f",
+        "size": 301712
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:d16d3f83d8bfd06851b74c8b5439cb1396c5da58c4e0f01186cb552aea0753b8",
+        "size": 194860
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/antigravity-acp-v0.1.2/antigravity-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:43caa705ea31eadc54ca118dad0e4a08132dd2239d475ea11c76fcf969524fa9",
+        "size": 181620
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:19:55Z"
+}

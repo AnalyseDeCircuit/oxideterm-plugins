@@ -922,7 +922,7 @@
     {
       "id": "com.oxideterm.acp.cursor",
       "listedAt": "2026-10-06T09:07:17.000Z",
-      "latestReleaseAt": "2026-10-06T09:06:54Z",
+      "latestReleaseAt": "2026-12-06T13:20:19Z",
       "name": "Cursor",
       "description": "Launch the installed Cursor CLI through ACP, including question selection and plan approval in OxideTerm chat.",
       "author": "OxideTerm",
@@ -932,21 +932,21 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T09:06:49.211Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-06T13:20:19Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.cursor/012e817399bae8e7beb315e133476e6d221a869585f44c7dd0d1d0001017d833.json",
-        "checksum": "sha256:012e817399bae8e7beb315e133476e6d221a869585f44c7dd0d1d0001017d833",
-        "size": 4951
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.cursor/cdb49b81172683b831c425cb6ba64694f55b8f6ef31dab8a884866c855cd0ae2.json",
+        "checksum": "sha256:cdb49b81172683b831c425cb6ba64694f55b8f6ef31dab8a884866c855cd0ae2",
+        "size": 7906
       }
     },
     {
       "id": "com.oxideterm.acp.antigravity",
       "listedAt": "2026-10-06T09:08:22.000Z",
-      "latestReleaseAt": "2026-10-06T09:07:57Z",
+      "latestReleaseAt": "2026-12-06T13:19:55Z",
       "name": "Antigravity",
       "description": "Launch the installed official Antigravity ACP Server. Requires the local ACP Server executable.",
       "author": "OxideTerm",
@@ -956,21 +956,21 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T09:07:51.516Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-06T13:19:55Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.antigravity/c5d240a3fe5c0cd881cff75c46438af02b690573c02b7e24253e2cc4c9232ed1.json",
-        "checksum": "sha256:c5d240a3fe5c0cd881cff75c46438af02b690573c02b7e24253e2cc4c9232ed1",
-        "size": 5076
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.antigravity/617541c36036bbcd788ac415580d2b0383b36bf460dbd165b23d887935ea982b.json",
+        "checksum": "sha256:617541c36036bbcd788ac415580d2b0383b36bf460dbd165b23d887935ea982b",
+        "size": 8111
       }
     },
     {
       "id": "com.oxideterm.acp.grok",
       "listedAt": "2026-10-06T09:09:00.000Z",
-      "latestReleaseAt": "2026-10-06T09:08:42Z",
+      "latestReleaseAt": "2026-12-06T13:19:45Z",
       "name": "Grok Build",
       "description": "Launch the installed official Grok Build CLI through ACP. Requires a local Grok installation.",
       "author": "OxideTerm",
@@ -980,15 +980,15 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-10-06T09:08:39.418Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-06T13:19:45Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.grok/5bec47ec077338006a9d81d53f2e38900a366e05bd1883cb0874aba8569b5978.json",
-        "checksum": "sha256:5bec47ec077338006a9d81d53f2e38900a366e05bd1883cb0874aba8569b5978",
-        "size": 4884
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.grok/6fa4df6b28afc8c02a9b5d5d6173b72156ded29bdbea84e3079390682e09fcd7.json",
+        "checksum": "sha256:6fa4df6b28afc8c02a9b5d5d6173b72156ded29bdbea84e3079390682e09fcd7",
+        "size": 7807
       }
     },
     {

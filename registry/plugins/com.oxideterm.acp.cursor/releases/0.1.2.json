@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:21998e15e7cf3fc7432e9b573810a1ee7968a412c002af8835cdfa724c6eafea",
+        "size": 269193
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:4d85ae83e02cd2d205c4e337d4ceb0a99b0390ace46e3af2f110010c1ae2ebc5",
+        "size": 285399
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:99fdfb34aeab93a80ef0527665caf7984dc306f534cd0a8187e1e14f045e2c38",
+        "size": 299757
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:4ddbc1abc1822a8841ddd6f9e811b8e3e0f6f5640491939579753a3aa4e429f4",
+        "size": 285417
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:c0313168e64f73b2b03d99ea2dc9fd1858ec668f839b1d10d085598f7e76c23b",
+        "size": 289874
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:ee0db36a1471e86428b1e305cf0317192793fad3cfd7944e91ad32b427ffa84c",
+        "size": 302475
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:a049a1e208e26f9c8493be4e055a1330c4668d7491b9b6a7ac62eda066c29fa9",
+        "size": 195645
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/cursor-acp-v0.1.2/cursor-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:8ff1657bd0406b50f4738e8ede3a80924941d3835f3f3d2f804789eb66f0e737",
+        "size": 182408
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:20:19Z"
+}

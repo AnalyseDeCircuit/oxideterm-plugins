@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:ccd640ffb2c917fd17bb41aa49db6a116caa3ee6bdc8a796286b66037c6b11d6",
+        "size": 269029
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:a93ef984105db71d75c97361c74a139056bd05c14c6f9258d54e42ea881cc8a8",
+        "size": 285265
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:f1afe80956fdcc0c1ddf6105a9e99cabfbfd4652ba3c031edacc5ecf8c1be2cd",
+        "size": 299606
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:769d97db8bc2abb204da8e429500b0f77b489277bb54274b353ba41aadf0de25",
+        "size": 285266
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:c8ea254c754489ac5c955c7238d6cdf820c94e46a4db2cafde2d85401e101a92",
+        "size": 289720
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:ab95e098c2c841ac40b04cb79e9fab533aa8d36646325e09a5f3ace8eb1fae0c",
+        "size": 302351
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:18c681cf1f404634eaff49dcf6c9da232d63653fb4380d9dbd8af5c71def37ce",
+        "size": 195491
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/grok-acp-v0.1.2/grok-acp-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:313151eeb9bee11c88832f2462493535c18df0058dc92f59265f3d60871bc272",
+        "size": 182262
+      }
+    ]
+  },
+  "publishedAt": "2026-12-06T13:19:45Z"
+}
