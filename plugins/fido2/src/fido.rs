@@ -3,7 +3,6 @@
 
 use crate::protocol::*;
 use libfido2_sys::*;
-use sha2::{Digest, Sha256};
 use std::{
     ffi::{CStr, CString},
     io::{Read, Write},
@@ -67,7 +66,6 @@ pub fn sign(
         return Err(SecurityKeyError::InvalidRequest);
     }
     let rp = CString::new(application).map_err(|_| SecurityKeyError::InvalidRequest)?;
-    let digest = Sha256::digest(&challenge);
     // libfido2 logging stays disabled. The process owns every device and assertion
     // until completion; cancellation is a host-owned kill-and-reap operation.
     unsafe {
@@ -109,7 +107,8 @@ pub fn sign(
         for result in unsafe {
             [
                 fido_assert_set_rp(assertion.0, rp.as_ptr()),
-                fido_assert_set_clientdata_hash(assertion.0, digest.as_ptr(), digest.len()),
+                // Windows Hello requires unhashed client data and computes the client data hash internally.
+                fido_assert_set_clientdata(assertion.0, challenge.as_ptr(), challenge.len()),
                 fido_assert_allow_cred(assertion.0, key_handle.as_ptr(), key_handle.len()),
                 fido_assert_set_up(
                     assertion.0,
