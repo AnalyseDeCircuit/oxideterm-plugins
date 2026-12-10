@@ -1066,7 +1066,7 @@
     {
       "id": "com.oxideterm.auth.fido2",
       "listedAt": "2026-10-06T17:10:09.000Z",
-      "latestReleaseAt": "2026-10-06T17:09:47Z",
+      "latestReleaseAt": "2026-12-10T14:19:39Z",
       "name": "FIDO Security Key",
       "description": "Authenticate SSH with existing ed25519-sk and ecdsa-sk hardware-backed keys.",
       "author": "OxideTerm",
@@ -1075,15 +1075,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-10-06T17:09:43.391Z",
-      "version": "0.1.0",
+      "updatedAt": "2026-12-10T14:19:39Z",
+      "version": "0.1.1",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.auth.fido2/189686eae88ce8066569f0efeb9980a64cfd120aec4129c4d1ee97fed83d31ea.json",
-        "checksum": "sha256:189686eae88ce8066569f0efeb9980a64cfd120aec4129c4d1ee97fed83d31ea",
-        "size": 4711
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.auth.fido2/e4e9198bd5f25a2790c6fbcc2c2e216fbbdc1f36dedad305998fad0d4a956ada.json",
+        "checksum": "sha256:e4e9198bd5f25a2790c6fbcc2c2e216fbbdc1f36dedad305998fad0d4a956ada",
+        "size": 6886
       }
     },
     {

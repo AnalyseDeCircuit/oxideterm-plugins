@@ -1,0 +1,147 @@
+{
+  "id": "com.oxideterm.auth.fido2",
+  "listedAt": "2026-10-06T17:10:09.000Z",
+  "latestReleaseAt": "2026-12-10T14:19:39Z",
+  "name": "FIDO Security Key",
+  "description": "Authenticate SSH with existing ed25519-sk and ecdsa-sk hardware-backed keys.",
+  "author": "OxideTerm",
+  "homepage": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/fido2",
+  "license": "MIT",
+  "tags": [
+    "remote-connections"
+  ],
+  "updatedAt": "2026-12-10T14:19:39Z",
+  "version": "0.1.0",
+  "engines": {
+    "oxideterm": ">=2.2.2"
+  },
+  "minOxidetermVersion": "2.2.2",
+  "packages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-apple-darwin.zip",
+      "checksum": "sha256:ece64acf2461dd6f1097c1405719d5839d09d54af88a442c858a8b0892a4fe84",
+      "size": 2295234
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-pc-windows-msvc.zip",
+      "checksum": "sha256:058dd5cc739888ee0d98ce5da64bd039616e8702ee2047d49f2fa12c71011c67",
+      "size": 2622741
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-unknown-linux-gnu.zip",
+      "checksum": "sha256:b1148857b63ec926e21ec0beebacdeca83cff4b0be58562856e939501d043568",
+      "size": 3573615
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-apple-darwin.zip",
+      "checksum": "sha256:25a6dd1e7a11d1116a3e8732183200117e97cfc0b6108d21bfed17a3a853e1d8",
+      "size": 2039455
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-pc-windows-msvc.zip",
+      "checksum": "sha256:43ca0ac3227aba4c83f73a20a86127a7c360ec1fc02c1e68570a5ff64652e93f",
+      "size": 2348981
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-unknown-linux-gnu.zip",
+      "checksum": "sha256:f5e4936ed73ba74f13f36873531b2f739fa88ae18cd51b88be6341f7410d63a0",
+      "size": 3199971
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.0",
+      "engines": {
+        "oxideterm": ">=2.2.2"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-apple-darwin.zip",
+          "checksum": "sha256:ece64acf2461dd6f1097c1405719d5839d09d54af88a442c858a8b0892a4fe84",
+          "size": 2295234
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:058dd5cc739888ee0d98ce5da64bd039616e8702ee2047d49f2fa12c71011c67",
+          "size": 2622741
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:b1148857b63ec926e21ec0beebacdeca83cff4b0be58562856e939501d043568",
+          "size": 3573615
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-apple-darwin.zip",
+          "checksum": "sha256:25a6dd1e7a11d1116a3e8732183200117e97cfc0b6108d21bfed17a3a853e1d8",
+          "size": 2039455
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:43ca0ac3227aba4c83f73a20a86127a7c360ec1fc02c1e68570a5ff64652e93f",
+          "size": 2348981
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.0/fido2-0.1.0-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:f5e4936ed73ba74f13f36873531b2f739fa88ae18cd51b88be6341f7410d63a0",
+          "size": 3199971
+        }
+      ]
+    },
+    {
+      "version": "0.1.1",
+      "engines": {
+        "oxideterm": ">=2.2.2"
+      },
+      "packages": [
+        {
+          "target": "aarch64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-apple-darwin.zip",
+          "checksum": "sha256:76fa907af0542c7ffd3f7d33d297beda8f745d63047eb8565be8d624b40ee290",
+          "size": 2291460
+        },
+        {
+          "target": "aarch64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-pc-windows-msvc.zip",
+          "checksum": "sha256:7222c4d710edc99d364b47cde19870a35eb788172a38ae1fa87af90beaf7a0c5",
+          "size": 2605249
+        },
+        {
+          "target": "aarch64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-unknown-linux-gnu.zip",
+          "checksum": "sha256:0fd5b4bca0dd810c9eea44bcf15553603db7b7ec533c7e1edb94b4f36cf218db",
+          "size": 3564418
+        },
+        {
+          "target": "x86_64-apple-darwin",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-apple-darwin.zip",
+          "checksum": "sha256:04575357265fc25d903c68c0c8ce701534f702aaf2e36a501cc8b60b9576214c",
+          "size": 2030868
+        },
+        {
+          "target": "x86_64-pc-windows-msvc",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-pc-windows-msvc.zip",
+          "checksum": "sha256:c8199c9784a5ad90b8bc17f5fc2bd01eed33e10a0a560c31d068a5574b0acbab",
+          "size": 2337508
+        },
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-unknown-linux-gnu.zip",
+          "checksum": "sha256:5edef63850dbd466096f8289aee51815aeb8c7d5d41f5d200f46b77bb9013efe",
+          "size": 3189737
+        }
+      ]
+    }
+  ]
+}

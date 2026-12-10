@@ -1,0 +1,47 @@
+{
+  "release": {
+    "version": "0.1.1",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-apple-darwin.zip",
+        "checksum": "sha256:76fa907af0542c7ffd3f7d33d297beda8f745d63047eb8565be8d624b40ee290",
+        "size": 2291460
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:7222c4d710edc99d364b47cde19870a35eb788172a38ae1fa87af90beaf7a0c5",
+        "size": 2605249
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:0fd5b4bca0dd810c9eea44bcf15553603db7b7ec533c7e1edb94b4f36cf218db",
+        "size": 3564418
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-apple-darwin.zip",
+        "checksum": "sha256:04575357265fc25d903c68c0c8ce701534f702aaf2e36a501cc8b60b9576214c",
+        "size": 2030868
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:c8199c9784a5ad90b8bc17f5fc2bd01eed33e10a0a560c31d068a5574b0acbab",
+        "size": 2337508
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/fido2-v0.1.1/fido2-0.1.1-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:5edef63850dbd466096f8289aee51815aeb8c7d5d41f5d200f46b77bb9013efe",
+        "size": 3189737
+      }
+    ]
+  },
+  "publishedAt": "2026-12-10T14:19:39Z"
+}
