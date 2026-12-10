@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.auth.fido2",
   "name": "FIDO Security Key",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Authenticate SSH with existing ed25519-sk and ecdsa-sk hardware-backed keys.",
   "author": "OxideTerm",
   "license": "MIT",
