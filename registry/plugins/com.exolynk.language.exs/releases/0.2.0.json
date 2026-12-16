@@ -1,0 +1,17 @@
+{
+  "release": {
+    "version": "0.2.0",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "any",
+        "downloadUrl": "https://github.com/Exolynk/oxideterm-exs/releases/download/v0.2.0/com.exolynk.language.exs-0.2.0.zip",
+        "checksum": "sha256:b8b169949fd9928124551d2b553abf45dd705a97312cac4894ac9b401c12cd43",
+        "size": 12543
+      }
+    ]
+  },
+  "publishedAt": "2026-12-16T09:40:37.252Z"
+}

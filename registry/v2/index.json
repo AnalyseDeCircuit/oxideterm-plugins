@@ -1844,17 +1844,17 @@
           "exs"
         ]
       },
-      "updatedAt": "2026-11-27T06:21:20.082Z",
+      "updatedAt": "2026-12-16T09:40:37.252Z",
       "listedAt": "2026-11-27T06:21:20.091Z",
-      "latestReleaseAt": "2026-11-27T06:21:20.082Z",
-      "version": "0.1.0",
+      "latestReleaseAt": "2026-12-16T09:40:37.252Z",
+      "version": "0.2.0",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.exolynk.language.exs/2550ca75263c28e07ec4ab7ac1a481829c8ff100b130303ece880f8a45c05fac.json",
-        "checksum": "sha256:2550ca75263c28e07ec4ab7ac1a481829c8ff100b130303ece880f8a45c05fac",
-        "size": 1582
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.exolynk.language.exs/86d82c52c882017ed134a84b9ddb5af71cd7f4366e895509f88dfe163c753c77.json",
+        "checksum": "sha256:86d82c52c882017ed134a84b9ddb5af71cd7f4366e895509f88dfe163c753c77",
+        "size": 2005
       }
     },
     {
