@@ -64,3 +64,25 @@
 +
 +$(OBJDIR)\ks_tables.h: $(KEYSYMDEF) $(MHMAKECONF)\tools\makekeys-host.exe
 +	$(MHMAKECONF)\tools\makekeys-host.exe $(relpath $<) > $(relpath $@)
+--- a/include/stdint.h
++++ b/include/stdint.h
+@@ -42,17 +42,8 @@
+ 
+ #include <limits.h>
+ 
+-// For Visual Studio 6 in C++ mode and for many Visual Studio versions when
+-// compiling for ARM we should wrap <wchar.h> include with 'extern "C++" {}'
+-// or compiler give many errors like this:
+-//   error C2733: second C linkage of overloaded function 'wmemchr' not allowed
+-#ifdef __cplusplus
+-extern "C" {
+-#endif
+-#  include <wchar.h>
+-#ifdef __cplusplus
+-}
+-#endif
++// SDK 26100 wchar.h pulls in NEON before stdint types exist.
++// Keep the local ssize_t definition without that circular include.
+ 
+ // Define _W64 macros to mark types changing their size, like intptr_t.
+ #ifndef _W64

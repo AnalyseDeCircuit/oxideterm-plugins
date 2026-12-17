@@ -87,9 +87,6 @@ if ($Arch -eq 'arm64') {
     & $make "-P$Jobs" -C 'libX11\src\util' MAKESERVER=0 'obj64\release\makekeys.exe'
     Copy-Item 'libX11/src/util/obj64/release/makekeys.exe' 'tools/makekeys-host.exe'
     Add-SourcePatch 'arm64'
-    # The pre-VS2010 shim includes wchar.h before defining uint8_t, which
-    # recurses into SDK 26100's ARM64 intrinsics. Use MSVC's stdint.h.
-    Rename-Item -LiteralPath "$src/include/stdint.h" -NewName 'stdint-legacy.h'
     if (!$Arm64Tools) { $Arm64Tools = $env:VCToolsInstallDir }
     $compiler = Join-Path $Arm64Tools 'bin\Hostx64\arm64'
     $sdk = Join-Path "$env:WindowsSdkDir\Lib" $env:WindowsSDKVersion
