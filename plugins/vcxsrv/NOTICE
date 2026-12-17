@@ -1,0 +1,27 @@
+OxideTerm VcXsrv runtime
+
+The manifest and packaging scripts are MIT licensed. VcXsrv is an independent
+process distributed under GPLv3 and component-specific terms. See
+licenses/COPYING and licenses/ for the original notices. This product includes
+software developed by the FreeType Project (https://www.freetype.org/).
+
+OxideTerm contributors modified VcXsrv 21.1.16.1 on 2026-12-17 to restrict the
+Windows X server to IPv4 loopback, read binary authorization records without
+text conversion, disallow implicit local access with -auth, launch the keyboard
+compiler without a shell or console, use the Windows CryptoAPI backend,
+build with relocatable tools, and cross-compile for ARM64.
+The patches are provided under GPLv3.
+
+Keyboard data and the Latin-1 and Unicode Misc Fixed PCFs come from the
+21.1.16.1 installer. The selected fonts (6x13B, 7x13, 7x13B, 8x13, 8x13B,
+9x15, 9x15B, 10x20) are public domain as stated in their BDF sources in
+xorg-server/fonts.src/misc. See licenses/xorg-server/fonts.src/misc/COPYING.
+
+Complete source and build scripts for both architectures are in the
+vcxsrv-<plugin-version>-source.tar.gz asset next to the plugin ZIPs.
+
+Upstream release
+https://github.com/marchaesen/vcxsrv/releases/tag/21.1.16.1
+Corresponding upstream source, build scripts and instructions
+https://github.com/marchaesen/vcxsrv/tree/b1c7712a2584b263f44fa24e8c493f4f59c472ea
+https://github.com/marchaesen/vcxsrv/archive/b1c7712a2584b263f44fa24e8c493f4f59c472ea.tar.gz

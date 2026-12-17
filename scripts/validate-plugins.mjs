@@ -126,7 +126,12 @@ for (const source of pluginDirectories) {
     const rustProcessSource = ["process", "acp", "remote-desktop", "terminal-transport", "helper"].includes(runtime.kind)
       && fs.existsSync(path.join(pluginDirectory, "Cargo.toml"))
       && fs.existsSync(path.join(pluginDirectory, "src/main.rs"));
-    const generatedEntry = generatedLanguage || rustWasmSource || rustProcessSource;
+    const vcxsrvSource = manifest.id === "com.oxideterm.x11.vcxsrv" && runtime.kind === "helper"
+      && normalizedEntry === "bin/vcxsrv.exe" && manifest.contributes?.helper?.feature === "x11-server"
+      && manifest.contributes.helper.protocol === "vcxsrv" && manifest.contributes.helper.protocolVersion === 1
+      && fs.existsSync(path.join(pluginDirectory, "scripts/build.ps1"))
+      && fs.existsSync(path.join(pluginDirectory, "patches/loopback-only.patch"));
+    const generatedEntry = generatedLanguage || rustWasmSource || rustProcessSource || vcxsrvSource;
     if (!fs.existsSync(entryPath) && !generatedEntry) {
       throw new Error(`${manifest.id}: runtime entry does not exist`);
     }

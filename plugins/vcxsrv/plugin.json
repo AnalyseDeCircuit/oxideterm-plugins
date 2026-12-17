@@ -1,0 +1,31 @@
+{
+  "id": "com.oxideterm.x11.vcxsrv",
+  "name": "VcXsrv X11 Runtime",
+  "version": "0.1.0",
+  "description": "Native Windows x64 and ARM64 X server for SSH forwarding. Listens only on 127.0.0.1 and respects explicit DISPLAY settings.",
+  "author": "OxideTerm",
+  "license": "MIT AND GPL-3.0-only",
+  "repository": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/tree/main/plugins/vcxsrv",
+  "tags": [
+    "remote-connections"
+  ],
+  "runtime": {
+    "kind": "helper",
+    "entry": "bin/vcxsrv.exe"
+  },
+  "permissions": {
+    "capabilities": [
+      "runtime.process.trusted"
+    ]
+  },
+  "contributes": {
+    "helper": {
+      "feature": "x11-server",
+      "protocol": "vcxsrv",
+      "protocolVersion": 1
+    }
+  },
+  "engines": {
+    "oxideterm": ">2.5.4"
+  }
+}

@@ -1,0 +1,68 @@
+--- a/xorg-server/xkb/ddxLoad.c
++++ b/xorg-server/xkb/ddxLoad.c
+@@ -55,7 +55,30 @@
+ #define	POST_ERROR_MSG2 "\"End of messages from xkbcomp\""
+ 
+ #if defined(WIN32)
++#include <X11/Xwindows.h>
+ #define PATHSEPARATOR "\\"
++
++/* OxideTerm, 2026-12-17: system() opens a new console for each keymap.
++ * Launch only the bundled compiler and wait for the XKM before reading it. */
++static Bool
++RunWindowsXkbComp(const char *compiler, char *command)
++{
++    STARTUPINFOA startup = { 0 };
++    PROCESS_INFORMATION process;
++    DWORD status;
++    Bool success;
++
++    startup.cb = sizeof(startup);
++    if (!CreateProcessA(compiler, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
++                        NULL, NULL, &startup, &process))
++        return FALSE;
++
++    CloseHandle(process.hThread);
++    success = WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0 &&
++              GetExitCodeProcess(process.hProcess, &status) && status == 0;
++    CloseHandle(process.hProcess);
++    return success;
++}
+ #else
+ #define PATHSEPARATOR "/"
+ #endif
+@@ -153,10 +176,25 @@
+         }
+     }
+ 
++#ifdef WIN32
++    char compiler[PATH_MAX];
++    int len = snprintf(compiler, sizeof(compiler), "%s%sxkbcomp.exe",
++                       xkbbindir, xkbbindirsep);
++    if (!*xkbbindir || len < 0 || (size_t) len >= sizeof(compiler)) {
++        free(xkbbasedirflag);
++        LogMessage(X_ERROR, "XKB: Invalid compiler path\n");
++        return NULL;
++    }
++    if (asprintf(&buf,
++                 "\"%s\" -w %d %s -xkm \"%s\" "
++                 "-em1 %s -emp %s -eml %s \"%s%s.xkm\"",
++                 compiler,
++#else
+     if (asprintf(&buf,
+                  "\"\"%s%sxkbcomp\" -w %d %s -xkm \"%s\" "
+                  "-em1 %s -emp %s -eml %s \"%s%s.xkm\"\"",
+                  xkbbindir, xkbbindirsep,
++#endif
+                  ((xkbDebugFlags < 2) ? 1 :
+                   ((xkbDebugFlags > 10) ? 10 : (int) xkbDebugFlags)),
+                  xkbbasedirflag ? xkbbasedirflag : "", xkmfile,
+@@ -185,7 +223,7 @@
+ #ifndef WIN32
+         if (Pclose(out) == 0)
+ #else
+-        if (fclose(out) == 0 && system(buf) >= 0)
++        if (fclose(out) == 0 && RunWindowsXkbComp(compiler, buf))
+ #endif
+         {
+             if (xkbDebugFlags)

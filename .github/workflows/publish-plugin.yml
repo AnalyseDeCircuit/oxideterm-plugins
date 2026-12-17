@@ -57,7 +57,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/plugin-release/*.zip dist/plugin-release/catalog-entry.json --verify-tag --title "$RELEASE_TAG" --generate-notes --notes-file docs/catalog-upgrade-notice.md --draft --latest=false
+          assets=(dist/plugin-release/*.zip dist/plugin-release/catalog-entry.json)
+          if [[ "$RELEASE_TAG" == vcxsrv-v* ]]; then
+            source="dist/plugin-release/vcxsrv-${RELEASE_TAG#vcxsrv-v}-source.tar.gz"
+            test -s "$source"
+            assets+=("$source")
+          fi
+          gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "$RELEASE_TAG" --generate-notes --notes-file docs/catalog-upgrade-notice.md --draft --latest=false
           gh release edit "$RELEASE_TAG" --draft=false --latest=false
 
   catalog:

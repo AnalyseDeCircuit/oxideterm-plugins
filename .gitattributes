@@ -1,1 +1,2 @@
 registry/** text eol=lf
+plugins/vcxsrv/patches/*.patch -text

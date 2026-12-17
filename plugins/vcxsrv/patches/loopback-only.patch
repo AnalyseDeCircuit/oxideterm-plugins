@@ -1,0 +1,21 @@
+--- a/X11/xtrans/Xtranssock.c
++++ b/X11/xtrans/Xtranssock.c
+@@ -1369,9 +1369,17 @@
+ #endif
+ 	((struct sockaddr_in *)&sockname)->sin_family = AF_INET;
+ 	((struct sockaddr_in *)&sockname)->sin_port = htons(sport);
++#if defined(WIN32) && defined(XSERV_t)
++        /* OxideTerm, 2026-12-17: the SSH bridge is the only network client. */
++        ((struct sockaddr_in *)&sockname)->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++#else
+ 	((struct sockaddr_in *)&sockname)->sin_addr.s_addr = htonl(INADDR_ANY);
++#endif
+     } else {
+-#ifdef IPv6
++#if defined(WIN32) && defined(XSERV_t)
++        /* Do not create an IPv6 or dual-stack listener, even without -nolisten inet6. */
++        return TRANS_CREATE_LISTENER_FAILED;
++#elif defined(IPv6)
+ 	namelen = sizeof (struct sockaddr_in6);
+ #ifdef SIN6_LEN
+ 	((struct sockaddr_in6 *)&sockname)->sin6_len = sizeof(sockname);

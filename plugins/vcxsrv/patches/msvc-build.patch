@@ -1,0 +1,85 @@
+--- a/tools/mhmake/makebison.bat
++++ b/tools/mhmake/makebison.bat
+@@ -3,7 +3,7 @@
+ 
+ set BISON_PKGDATADIR=src/bisondata
+ 
+-c:\winflexbison\win_bison.exe -d -Ssrc/bisondata/skeletons/lalr1.cc -o%1/mhmakeparser.cpp src\mhmakeParser.y
+-c:\Python39\python.exe addstdafxh.py %1\mhmakeparser.cpp
++"%WINFLEX_DIR%\win_bison.exe" -d -Ssrc/bisondata/skeletons/lalr1.cc -o%1/mhmakeparser.cpp src\mhmakeParser.y
++"%PYTHON3%" addstdafxh.py %1\mhmakeparser.cpp
+ 
+ endlocal
+--- a/tools/mhmake/makelex.bat
++++ b/tools/mhmake/makelex.bat
+@@ -1,9 +1,9 @@
+ @echo off
+ setlocal
+ 
+-c:\winflexbison\win_flex.exe --nounistd -Ssrc/flex.skl -o%1/mhmakelexer.cpp src/mhmakelexer.l
++"%WINFLEX_DIR%\win_flex.exe" --nounistd -Ssrc/flex.skl -o%1/mhmakelexer.cpp src/mhmakelexer.l
+ 
+-c:\Python39\python.exe addstdafxh.py %1\mhmakelexer.cpp
++"%PYTHON3%" addstdafxh.py %1\mhmakelexer.cpp
+ 
+ endlocal
+ 
+--- a/xorg-server/hw/xwin/doflexbison.bat
++++ b/xorg-server/hw/xwin/doflexbison.bat
+@@ -5,9 +5,9 @@
+ 
+ set BISON_PKGDATADIR=../../../tools/mhmake/src/bisondata
+ 
+-c:\winflexbison\win_bison.exe -d -o%1/winprefsyacc.c winprefsyacc.y
++"%WINFLEX_DIR%\win_bison.exe" -d -o%1/winprefsyacc.c winprefsyacc.y
+ 
+-c:\winflexbison\win_flex.exe -i -o%1/winprefslex.c winprefslex.l
++"%WINFLEX_DIR%\win_flex.exe" -i -o%1/winprefslex.c winprefslex.l
+ 
+ endlocal
+ 
+--- a/xorg-server/os/xsha1.c
++++ b/xorg-server/os/xsha1.c
+@@ -28,6 +28,9 @@
+ #include "os.h"
+ #include "os/xsha1.h"
+ 
++#ifdef WIN32
++#define HAVE_SHA1_IN_CRYPTOAPI 1
++#endif
+ #if defined(HAVE_SHA1_IN_LIBMD)  /* Use libmd for SHA1 */ \
+ 	|| defined(HAVE_SHA1_IN_LIBC)   /* Use libc for SHA1 */
+ 
+--- a/xorg-server/makefile
++++ b/xorg-server/makefile
+@@ -49,7 +49,7 @@
+ 
+ OBJS = dix\$(OBJDIR)\main.obj
+ 
+-LINKLIBS += $(PTHREADLIB) $(FREETYPELIB) $(OPENSSLLIB) opengl32.lib dwmapi.lib
++LINKLIBS += $(PTHREADLIB) $(FREETYPELIB) advapi32.lib opengl32.lib dwmapi.lib
+ 
+ ifeq ($(DEBUG),1)
+ TTYAPP=vcxsrv
+--- a/xkbcomp/bison.bat
++++ b/xkbcomp/bison.bat
+@@ -5,7 +5,7 @@
+ 
+ set BISON_PKGDATADIR=../tools/mhmake/src/bisondata
+ 
+-c:\winflexbison\win_bison.exe %1 %2 %3
++"%WINFLEX_DIR%\win_bison.exe" %1 %2 %3
+ 
+ endlocal
+ 
+--- a/xkbcomp/makefile
++++ b/xkbcomp/makefile
+@@ -37,7 +37,7 @@
+         xkbpath.c \
+         xkbscan.c
+ 
+-LINKLIBS += $(PTHREADLIB) $(FREETYPELIB) $(OPENSSLLIB)
++LINKLIBS += $(PTHREADLIB) $(FREETYPELIB)
+ 
+ $(OBJDIR)\xkbparse.c $(OBJDIR)\xkbparse.h: xkbparse.y
+ 	bison.bat -d -o$(OBJDIR)\xkbparse.c $<

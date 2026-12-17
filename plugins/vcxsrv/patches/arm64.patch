@@ -1,0 +1,66 @@
+--- a/makefile.before
++++ b/makefile.before
+@@ -23,8 +23,8 @@
+ LINK      ?= link /nologo
+ LINKFLAGS += /INCREMENTAL:NO
+ ifeq ($(IS64),1)
+-AS=ml64
+-LINKFLAGS += /MACHINE:X64
++AS=armasm64
++LINKFLAGS += /MACHINE:ARM64
+ OBJDIREXTRA=64
+ SSLSUFFIX=64
+ else
+@@ -75,7 +75,7 @@
+ 
+ 
+ 
+-DEFINES += WIN32 _WIN32 _WINDOWS WINDOWS _MBCS __i386__ __MINGW32__ _POSIX_ X_NOT_POSIX _TIMEVAL_DEFINED mode_t=int __STDC__
++DEFINES += WIN32 _WIN32 _WINDOWS WINDOWS _MBCS __MINGW32__ _POSIX_ X_NOT_POSIX _TIMEVAL_DEFINED mode_t=int __STDC__
+ DEFINES += FAKEIT HAVE_CONFIG_H _BSD_SOURCE _WIN32_WINNT=_WIN32_WINNT_WINXP
+ 
+ TOPSRCDIR=$(MHMAKECONF)\xorg-server
+@@ -98,7 +98,7 @@
+ ifeq ($(DEBUG),1)
+ PTHREADLIB:=$(MHMAKECONF)\pthreads\libpthreadVC3d$(OBJDIREXTRA).lib
+ ifeq ($(IS64),1)
+-FREETYPELIB:=$(MHMAKECONF)\freetype\objs\x$(OBJDIREXTRA)\Debug\freetype.lib
++FREETYPELIB:=$(MHMAKECONF)\freetype\objs\ARM64\Debug\freetype.lib
+ else
+ FREETYPELIB:=$(MHMAKECONF)\freetype\objs\Win32\Debug\freetype.lib
+ endif
+@@ -106,7 +106,7 @@
+ else
+ PTHREADLIB:=$(MHMAKECONF)\pthreads\libpthreadVC3$(OBJDIREXTRA).lib
+ ifeq ($(IS64),1)
+-FREETYPELIB:=$(MHMAKECONF)\freetype\objs\x$(OBJDIREXTRA)\Release\freetype.lib
++FREETYPELIB:=$(MHMAKECONF)\freetype\objs\ARM64\Release\freetype.lib
+ else
+ FREETYPELIB:=$(MHMAKECONF)\freetype\objs\Win32\Release\freetype.lib
+ endif
+--- a/pixman/pixman/makefile
++++ b/pixman/pixman/makefile
+@@ -42,5 +42,5 @@
+ endif
+ 
+ # sse2 code
+-CSRCS += pixman-sse2.c
+-DEFINES+=USE_SSE2 PIXMAN_API=
++## The generic C paths work without x86 intrinsics.
++DEFINES+=PIXMAN_API=
+--- a/libX11/src/makefile
++++ b/libX11/src/makefile
+@@ -270,9 +270,7 @@
+ 
+ KEYSYMDEF = $(MHMAKECONF)/X11/keysymdef.h
+ 
+-load_makefile util\makefile MAKESERVER=0 DEBUG=$(DEBUG)
+-
+-$(OBJDIR)\ks_tables.h: $(KEYSYMDEF) util\$(OBJDIR)\makekeys.exe
+-	util\$(OBJDIR)\makekeys $(relpath $<) > $(relpath $@)
+-
+-
++# makekeys must run on the build machine, not on the target.
++
++$(OBJDIR)\ks_tables.h: $(KEYSYMDEF) $(MHMAKECONF)\tools\makekeys-host.exe
++	$(MHMAKECONF)\tools\makekeys-host.exe $(relpath $<) > $(relpath $@)

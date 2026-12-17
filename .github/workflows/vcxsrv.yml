@@ -1,0 +1,78 @@
+name: Build Windows X11 runtime
+
+on:
+  push:
+    tags: ['vcxsrv-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - name: Check host compatibility before publishing
+        if: startsWith(github.ref, 'refs/tags/vcxsrv-v')
+        run: |
+          node -e "const m=require('./plugins/vcxsrv/plugin.json'); if(require('semver').satisfies('2.5.4',m.engines.oxideterm)) throw Error('Set the first released host with X11 helper support before tagging')"
+      - name: Build from pinned source
+        shell: pwsh
+        run: |
+          node scripts/release-plugin.mjs prepare plugins/vcxsrv
+          ./plugins/vcxsrv/scripts/build.ps1 -Arch ${{ matrix.arch }} -Work "$env:RUNNER_TEMP\vcx"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcxsrv-${{ matrix.arch }}
+          path: |
+            plugins/vcxsrv/dist/vcxsrv-*.zip
+            plugins/vcxsrv/dist/vcxsrv-*-source.tar.gz
+          if-no-files-found: error
+
+  verify:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            os: windows-2022
+          - arch: arm64
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: vcxsrv-${{ matrix.arch }}
+          path: artifacts
+      - shell: pwsh
+        run: |
+          $package = (Get-Item artifacts/*.zip).FullName
+          python plugins/vcxsrv/scripts/verify.py ${{ matrix.arch }} $package
+
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/vcxsrv-v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-plugin.yml
+    with:
+      plugin: vcxsrv
+      artifacts: vcxsrv-*
+      targets: aarch64-pc-windows-msvc,x86_64-pc-windows-msvc

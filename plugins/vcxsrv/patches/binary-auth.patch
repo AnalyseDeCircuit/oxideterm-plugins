@@ -1,0 +1,53 @@
+--- a/xorg-server/os/auth.c
++++ b/xorg-server/os/auth.c
+@@ -114,7 +114,7 @@
+         return 0;
+ 
+     errno = 0;
+-    f = Fopen(authorization_file, "r");
++    f = Fopen(authorization_file, "rb");
+     if (!f) {
+         LogMessageVerb(X_ERROR, 0,
+                        "Failed to open authorization file \"%s\": %s\n",
+@@ -165,7 +165,6 @@
+     int i;
+     struct stat buf;
+     static time_t lastmod = 0;
+-    static Bool loaded = FALSE;
+ 
+     if (!authorization_file || stat(authorization_file, &buf)) {
+         if (lastmod != 0) {
+@@ -178,27 +177,12 @@
+         ShouldLoadAuth = TRUE;
+     }
+     if (ShouldLoadAuth) {
+-        int loadauth = LoadAuthorization();
+-
+-        /*
+-         * If the authorization file has at least one entry for this server,
+-         * disable local access. (loadauth > 0)
+-         *
+-         * If there are zero entries (either initially or when the
+-         * authorization file is later reloaded), or if a valid
+-         * authorization file was never loaded, enable local access.
+-         * (loadauth == 0 || !loaded)
+-         *
+-         * If the authorization file was loaded initially (with valid
+-         * entries for this server), and reloading it later fails, don't
+-         * change anything. (loadauth == -1 && loaded)
+-         */
+-
+-        if (loadauth > 0) {
+-            DisableLocalAccess(); /* got at least one */
+-            loaded = TRUE;
+-        }
+-        else if (loadauth == 0 || !loaded)
++        /* OxideTerm, 2026-12-17: an explicit -auth file must never grant
++         * implicit local access, even if it is empty or unreadable. */
++        LoadAuthorization();
++        if (authorization_file)
++            DisableLocalAccess();
++        else
+             EnableLocalAccess();
+     }
+     if (name_length) {
