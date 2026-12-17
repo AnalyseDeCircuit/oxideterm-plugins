@@ -1,0 +1,23 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">2.5.4"
+    },
+    "packages": [
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vcxsrv-v0.1.2/vcxsrv-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:4f6c65615fcbfffb6907de6ca3eacda4aa46d6e640e534d8cb366353bc122398",
+        "size": 4938422
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vcxsrv-v0.1.2/vcxsrv-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:0c416d0113258b3da5fd6bd8f99376553acf15586f72e638383cd69f566f2239",
+        "size": 5282300
+      }
+    ]
+  },
+  "publishedAt": "2026-12-17T12:21:22Z"
+}
