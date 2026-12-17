@@ -78,6 +78,8 @@ Add-SourcePatch 'loopback-only'
 Add-SourcePatch 'binary-auth'
 Add-SourcePatch 'quiet-xkbcomp'
 Enter-Compiler 'amd64'
+# Pre-generate this target with Git Bash. Upstream's rule assumes a WSL distro.
+& "$gitTools/bash.exe" ./xorg-server/dix/generate-atoms xorg-server/dix/BuiltInAtoms xorg-server/dix/initatoms.c
 $make = "$src\tools\mhmake\Release64\mhmake.exe"
 MSBuild.exe tools/mhmake/mhmakevc10.sln -t:Build -p:Configuration=Release -p:Platform=x64 "-m:$Jobs" -nologo -verbosity:minimal
 if ($Arch -eq 'arm64') {
@@ -109,6 +111,10 @@ if ($Arch -eq 'arm64') {
 Set-Location "$src/pthreads"
 nmake.exe VC-static
 Set-Location $src
+if ($Arch -eq 'arm64') {
+    # SDK 26100's inline wchar routines need NEON types before X11 headers.
+    $env:CL += ' /FIarm64_neon.h'
+}
 & $make "-P$Jobs" -C xorg-server MAKESERVER=1 'obj64\servrelease\vcxsrv.exe'
 & $make "-P$Jobs" -C xkbcomp MAKESERVER=0 'obj64\release\xkbcomp.exe'
 node "$PSScriptRoot/package.mjs" $Arch $src "$Work/xkbdata"
