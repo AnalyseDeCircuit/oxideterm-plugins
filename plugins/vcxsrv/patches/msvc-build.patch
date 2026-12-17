@@ -83,3 +83,13 @@
  
  $(OBJDIR)\xkbparse.c $(OBJDIR)\xkbparse.h: xkbparse.y
  	bison.bat -d -o$(OBJDIR)\xkbparse.c $<
+--- a/xorg-server/dix/makefile
++++ b/xorg-server/dix/makefile
+@@ -49,6 +49,6 @@
+ 	window.c
+ 
+ initatoms.c:
+-	wsl ./generate-atoms BuiltInAtoms $(notdir $@)
++	sh.exe ./generate-atoms BuiltInAtoms $(notdir $@)
+ 
+ CSRCS = $(filter %.c,$(libdix_la_SOURCES)) $(filter %.c,$(libmain_la_SOURCES))

@@ -2,6 +2,8 @@ name: Build Windows X11 runtime
 
 on:
   push:
+    branches: [main]
+    paths: ['plugins/vcxsrv/**', '.github/workflows/vcxsrv.yml']
     tags: ['vcxsrv-v*']
   workflow_dispatch:
 

@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.x11.vcxsrv",
   "name": "VcXsrv X11 Runtime",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Native Windows x64 and ARM64 X server for SSH forwarding. Listens only on 127.0.0.1 and respects explicit DISPLAY settings.",
   "author": "OxideTerm",
   "license": "MIT AND GPL-3.0-only",
