@@ -53,6 +53,7 @@ impl fmt::Debug for MoshSessionConfig {
 pub(super) enum MoshSessionCommand {
     Input { prediction_id: u64, bytes: Vec<u8> },
     Resize { columns: u16, rows: u16 },
+    NetworkResume,
     Shutdown,
     Cancel,
 }
@@ -73,6 +74,7 @@ impl fmt::Debug for MoshSessionCommand {
                 .field("columns", columns)
                 .field("rows", rows)
                 .finish(),
+            Self::NetworkResume => formatter.write_str("NetworkResume"),
             Self::Shutdown => formatter.write_str("Shutdown"),
             Self::Cancel => formatter.write_str("Cancel"),
         }
@@ -262,8 +264,33 @@ async fn resolve_remote_address(
         .ok_or(MoshSessionStartError::EndpointResolutionFailed)
 }
 
+fn transient(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        NetworkDown | NetworkUnreachable | HostUnreachable | AddrNotAvailable | NotConnected
+    )
+}
+
+async fn resume_route(socket: &mut UdpSocket, runtime: &mut SessionRuntime, now: MonotonicTime) {
+    // Rebind only the local UDP endpoint. Keep the authenticated peer, key and SSP sequence.
+    if let Ok(peer) = socket.peer_addr()
+        && let Ok(next) = UdpSocket::bind(if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })
+        .await
+        && next.connect(peer).await.is_ok()
+    {
+        *socket = next;
+        let _ = runtime.notify_udp_rebound();
+    }
+    runtime.resume(now);
+}
+
 async fn run_session(
-    socket: UdpSocket,
+    mut socket: UdpSocket,
     key: SessionKey,
     columns: u16,
     rows: u16,
@@ -272,6 +299,7 @@ async fn run_session(
 ) {
     let started_at = Instant::now();
     let mut previous_loop = started_at;
+    let mut last_resume = None::<Instant>;
     let mut runtime = SessionRuntime::new(key, monotonic_time(started_at));
     let mut prediction_ids = PredictionIdMap::default();
     let mut receive_buffer = vec![0_u8; MAX_DATAGRAM_BYTES];
@@ -285,11 +313,13 @@ async fn run_session(
         ending = true;
     }
 
+    let mut receive_blocked = false;
     loop {
         if !ending {
             let now = Instant::now();
             if now.duration_since(previous_loop) > SUSPEND_GAP {
-                runtime.resume(monotonic_time(started_at));
+                resume_route(&mut socket, &mut runtime, monotonic_time(started_at)).await;
+                last_resume = Some(now);
             }
             previous_loop = now;
             match runtime.poll(monotonic_time(started_at)) {
@@ -336,6 +366,13 @@ async fn run_session(
                         runtime.queue_resize(columns, rows).map(|_| Vec::new())
                     }
                     Some(MoshSessionCommand::Resize { .. }) => Ok(Vec::new()),
+                    Some(MoshSessionCommand::NetworkResume) => {
+                        if last_resume.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                            resume_route(&mut socket, &mut runtime, monotonic_time(started_at)).await;
+                            last_resume = Some(Instant::now());
+                        }
+                        Ok(Vec::new())
+                    }
                     Some(MoshSessionCommand::Shutdown) => runtime.request_shutdown(monotonic_time(started_at)),
                     Some(MoshSessionCommand::Cancel) | None => { let _ = runtime.cancel(); return; }
                 };
@@ -352,19 +389,20 @@ async fn run_session(
             // Do not accept/acknowledge another SSP update while the preceding
             // display actions are waiting. Timers and outgoing input stay live;
             // UDP loss during this pause is recovered by the protocol's retry.
-            received = socket.recv(&mut receive_buffer), if pending.is_empty() && !ending => {
+            received = socket.recv(&mut receive_buffer), if !receive_blocked && pending.is_empty() && !ending => {
                 match received {
                     Ok(length) => {
                         let actions = runtime.receive_datagram_lossy(&receive_buffer[..length], monotonic_time(started_at));
                         ending = !apply_actions(&socket, &mut pending, &mut prediction_ids, actions).await;
                     }
+                    Err(e) if transient(&e)=>{receive_blocked=true;}
                     Err(_) => {
                         pending.push_back(QueuedEvent::new(MoshSessionEvent::Failed("Mosh UDP receive failed".into())));
                         ending = true;
                     }
                 }
             }
-            () = tokio::time::sleep(Duration::from_millis(poll_wait)), if !ending => {}
+            () = tokio::time::sleep(Duration::from_millis(poll_wait)), if !ending => {receive_blocked=false;}
             () = event_tx.closed() => { let _ = runtime.cancel(); return; }
         }
     }
@@ -379,7 +417,11 @@ async fn apply_actions(
     for action in actions {
         let event = match action {
             SessionAction::SendDatagram(datagram) => {
-                if socket.send(&datagram).await.is_err() {
+                if let Err(e) = socket.send(&datagram).await {
+                    // SSP retains unacknowledged input; do not enqueue or replay it here.
+                    if transient(&e) {
+                        continue;
+                    }
                     pending.push_back(QueuedEvent::new(MoshSessionEvent::Failed(
                         "Mosh UDP send failed".into(),
                     )));

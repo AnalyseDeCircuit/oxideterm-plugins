@@ -49,11 +49,13 @@ async fn run(verify: bool) -> std::io::Result<()> {
             &mut output,
             &Event::Ready {
                 version: wire::PROTOCOL_VERSION,
+                network_resume: true,
             },
         )
         .await?;
         loop {
             match wire::read_frame::<_, Request>(&mut input).await? {
+                Request::NetworkResume => continue,
                 Request::Input {
                     prediction_id,
                     bytes,
@@ -94,6 +96,7 @@ async fn run(verify: bool) -> std::io::Result<()> {
         &mut output,
         &Event::Ready {
             version: wire::PROTOCOL_VERSION,
+            network_resume: true,
         },
     )
     .await?;
@@ -122,6 +125,7 @@ async fn relay(
                 Request::Resize { columns, rows } => {
                     engine::MoshSessionCommand::Resize { columns, rows }
                 }
+                Request::NetworkResume => engine::MoshSessionCommand::NetworkResume,
                 Request::Shutdown => engine::MoshSessionCommand::Shutdown,
                 Request::Start { .. } => return Err(std::io::Error::other("Repeated start")),
             };

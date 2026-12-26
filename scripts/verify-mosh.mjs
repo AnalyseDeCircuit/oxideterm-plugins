@@ -71,7 +71,8 @@ try {
     return frames.shift();
   };
   send({ Start: { version: 1, host: '127.0.0.1', port: 60000, family: 'Ipv4', columns: 80, rows: 24, key: 'AQIDBAUGBwgJCgsMDQ4PEA' } });
-  assert.deepEqual(JSON.parse((await next()).bytes), { Ready: { version: 1 } });
+  assert.deepEqual(JSON.parse((await next()).bytes), { Ready: { version: 1, network_resume: true } });
+  send('NetworkResume');
   const input = Buffer.concat([Buffer.from('中文\n'), Buffer.from([0, 0xff, 0x1b])]);
   const prediction = Buffer.alloc(8); prediction.writeBigUInt64BE(7n);
   const encoded = frame(1, Buffer.concat([prediction, input]));
