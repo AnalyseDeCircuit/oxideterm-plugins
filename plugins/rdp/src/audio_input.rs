@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::VecDeque,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -16,6 +15,7 @@ use cpal::{
     FromSample, Sample, SampleFormat, SizedSample, StreamConfig,
     traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _},
 };
+use crossbeam_queue::ArrayQueue;
 use ironrdp::{
     dvc::{DvcClientProcessor, DvcEncode, DvcMessage, DvcProcessor},
     pdu::PduResult,
@@ -84,16 +84,33 @@ impl AudioInputClient {
     }
 
     pub(super) fn drain_messages(&self) -> Vec<DvcMessage> {
-        self.queue
-            .drain()
-            .into_iter()
-            .flat_map(|packet| {
-                [
-                    raw_message(vec![MSG_SNDIN_DATA_INCOMING]),
-                    raw_message_with_payload(MSG_SNDIN_DATA, packet),
-                ]
-            })
-            .collect()
+        let queue = &self.queue;
+        queue.notification_pending.store(false, Ordering::Release);
+        let mut messages = Vec::new();
+        match queue.state.load(Ordering::Acquire) {
+            OPENED => {
+                queue.state.store(STREAMING, Ordering::Release);
+                messages.push(raw_message_with_u32(MSG_SNDIN_FORMAT_CHANGE, 0));
+                messages.push(raw_message_with_u32(MSG_SNDIN_OPEN_REPLY, 0));
+            }
+            FAILED => {
+                queue.state.store(IDLE, Ordering::Release);
+                return vec![raw_message_with_u32(MSG_SNDIN_OPEN_REPLY, 1)];
+            }
+            STREAMING => {}
+            _ => return messages,
+        }
+        for _ in 0..AUDIO_INPUT_MAX_QUEUED_PACKETS {
+            let Some(packet) = queue.packets.pop() else {
+                break;
+            };
+            messages.push(raw_message(vec![MSG_SNDIN_DATA_INCOMING]));
+            messages.push(Box::new(RawAudioInputMessage(
+                packet,
+                Some(queue.recycled.clone()),
+            )));
+        }
+        messages
     }
 
     fn process_version(&self, payload: &[u8]) -> Vec<DvcMessage> {
@@ -167,10 +184,7 @@ impl AudioInputClient {
         match MicrophoneCaptureWorker::spawn(format, frames_per_packet, Arc::clone(&self.queue)) {
             Ok(capture) => {
                 self.capture = Some(capture);
-                raw_messages([
-                    raw_message_with_u32(MSG_SNDIN_FORMAT_CHANGE, 0),
-                    raw_message_with_u32(MSG_SNDIN_OPEN_REPLY, 0),
-                ])
+                Vec::new()
             }
             Err(error) => {
                 eprintln!("[oxideterm:rdp-audio] microphone unavailable: {error}");
@@ -192,8 +206,8 @@ impl AudioInputClient {
     fn stop_capture(&mut self) {
         if let Some(mut capture) = self.capture.take() {
             capture.shutdown();
+            self.queue = Arc::new(MicrophonePacketQueue::new(self.queue.input_tx.clone()));
         }
-        self.queue.clear();
     }
 }
 
@@ -233,7 +247,17 @@ impl DvcProcessor for AudioInputClient {
 impl DvcClientProcessor for AudioInputClient {}
 
 #[derive(Debug)]
-struct RawAudioInputMessage(Vec<u8>);
+struct RawAudioInputMessage(Vec<u8>, Option<Arc<ArrayQueue<Vec<u8>>>>);
+
+impl Drop for RawAudioInputMessage {
+    fn drop(&mut self) {
+        if let Some(pool) = &self.1 {
+            self.0.fill(0);
+            self.0.clear();
+            let _ = pool.push(std::mem::take(&mut self.0));
+        }
+    }
+}
 
 impl Encode for RawAudioInputMessage {
     fn encode(&self, destination: &mut WriteCursor<'_>) -> EncodeResult<()> {
@@ -253,7 +277,7 @@ impl Encode for RawAudioInputMessage {
 impl DvcEncode for RawAudioInputMessage {}
 
 fn raw_message(payload: Vec<u8>) -> DvcMessage {
-    Box::new(RawAudioInputMessage(payload))
+    Box::new(RawAudioInputMessage(payload, None))
 }
 
 fn raw_message_with_u32(message_id: u8, value: u32) -> DvcMessage {
@@ -321,9 +345,16 @@ fn capture_format_supported(format: PcmCaptureFormat) -> bool {
     compatible_input_config(&device, format).is_ok()
 }
 
+const IDLE: u8 = 0;
+const OPENED: u8 = 1;
+const STREAMING: u8 = 2;
+const FAILED: u8 = 3;
+
 #[derive(Debug)]
 struct MicrophonePacketQueue {
-    packets: Mutex<VecDeque<Vec<u8>>>,
+    state: AtomicU8,
+    recycled: Arc<ArrayQueue<Vec<u8>>>,
+    packets: ArrayQueue<Vec<u8>>,
     notification_pending: AtomicBool,
     input_tx: tokio::sync::mpsc::UnboundedSender<RdpInputEvent>,
 }
@@ -331,59 +362,35 @@ struct MicrophonePacketQueue {
 impl MicrophonePacketQueue {
     fn new(input_tx: tokio::sync::mpsc::UnboundedSender<RdpInputEvent>) -> Self {
         Self {
-            packets: Mutex::new(VecDeque::with_capacity(AUDIO_INPUT_MAX_QUEUED_PACKETS)),
+            state: AtomicU8::new(IDLE),
+            recycled: Arc::new(ArrayQueue::new(AUDIO_INPUT_MAX_QUEUED_PACKETS)),
+            packets: ArrayQueue::new(AUDIO_INPUT_MAX_QUEUED_PACKETS),
             notification_pending: AtomicBool::new(false),
             input_tx,
         }
     }
 
-    fn push(&self, packet: Vec<u8>) {
-        let mut packets = match self.packets.try_lock() {
-            Ok(packets) => packets,
-            Err(_) => return,
-        };
-        if packets.len() == AUDIO_INPUT_MAX_QUEUED_PACKETS {
-            packets.pop_front();
-        }
-        packets.push_back(packet);
-        drop(packets);
-
+    fn notify(&self) {
         if !self.notification_pending.swap(true, Ordering::AcqRel) {
             let _ = self.input_tx.send(RdpInputEvent::MicrophoneReady);
         }
     }
 
-    fn drain(&self) -> Vec<Vec<u8>> {
-        let packets = {
-            let mut packets = match self.packets.lock() {
-                Ok(packets) => packets,
-                Err(error) => error.into_inner(),
-            };
-            packets.drain(..).collect::<Vec<_>>()
-        };
-        self.notification_pending.store(false, Ordering::Release);
-        let should_rearm = self
-            .packets
-            .lock()
-            .map(|packets| !packets.is_empty())
-            .unwrap_or(true);
-        if should_rearm && !self.notification_pending.swap(true, Ordering::AcqRel) {
-            let _ = self.input_tx.send(RdpInputEvent::MicrophoneReady);
+    fn push(&self, packet: Vec<u8>) {
+        if let Some(mut old) = self.packets.force_push(packet) {
+            old.fill(0);
+            old.clear();
+            let _ = self.recycled.push(old);
         }
-        packets
-    }
-
-    fn clear(&self) {
-        match self.packets.lock() {
-            Ok(mut packets) => packets.clear(),
-            Err(error) => error.into_inner().clear(),
+        if self.state.load(Ordering::Acquire) == STREAMING {
+            self.notify();
         }
-        self.notification_pending.store(false, Ordering::Release);
     }
 }
 
 #[derive(Debug)]
 struct MicrophoneCaptureWorker {
+    startup: tokio::task::JoinHandle<()>,
     shutdown_tx: Option<SyncSender<()>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -395,38 +402,44 @@ impl MicrophoneCaptureWorker {
         queue: Arc<MicrophonePacketQueue>,
     ) -> Result<Self, String> {
         let (shutdown_tx, shutdown_rx) = mpsc::sync_channel(1);
-        let (startup_tx, startup_rx) = mpsc::sync_channel(1);
+        let (startup_tx, startup_rx) = tokio::sync::oneshot::channel();
+        let notify = queue.clone();
         let handle = thread::Builder::new()
             .name(AUDIO_INPUT_THREAD_NAME.to_string())
             .spawn(move || {
                 run_microphone_input(format, frames_per_packet, queue, shutdown_rx, startup_tx)
             })
             .map_err(|error| format!("start microphone thread: {error}"))?;
-        match startup_rx.recv_timeout(AUDIO_INPUT_START_TIMEOUT) {
-            Ok(Ok(())) => Ok(Self {
-                shutdown_tx: Some(shutdown_tx),
-                handle: Some(handle),
-            }),
-            Ok(Err(error)) => {
-                let _ = handle.join();
-                Err(error)
+        // Never wait on device discovery in the RDP session task. The reply
+        // is delivered before the first packet via the same DVC notification.
+        let cancel = shutdown_tx.clone();
+        let startup = tokio::spawn(async move {
+            let opened = matches!(
+                tokio::time::timeout(AUDIO_INPUT_START_TIMEOUT, startup_rx).await,
+                Ok(Ok(Ok(())))
+            );
+            if !opened {
+                let _ = cancel.try_send(());
             }
-            Err(error) => {
-                let _ = shutdown_tx.try_send(());
-                // Do not join here: if the OS audio device open is wedged, joining
-                // would block the RDP session loop past AUDIO_INPUT_START_TIMEOUT.
-                // Dropping startup_rx causes the worker to tear down as soon as open returns.
-                drop(handle);
-                Err(format!("microphone startup timed out: {error}"))
-            }
-        }
+            notify
+                .state
+                .store(if opened { OPENED } else { FAILED }, Ordering::Release);
+            notify.notify();
+        });
+        Ok(Self {
+            shutdown_tx: Some(shutdown_tx),
+            handle: Some(handle),
+            startup,
+        })
     }
 
     fn shutdown(&mut self) {
+        self.startup.abort();
         if let Some(shutdown_tx) = self.shutdown_tx.take() {
             let _ = shutdown_tx.try_send(());
         }
         if let Some(handle) = self.handle.take()
+            && handle.is_finished()
             && let Err(error) = handle.join()
         {
             eprintln!("[oxideterm:rdp-audio] microphone worker panicked: {error:?}");
@@ -445,8 +458,9 @@ fn run_microphone_input(
     frames_per_packet: u32,
     queue: Arc<MicrophonePacketQueue>,
     shutdown_rx: mpsc::Receiver<()>,
-    startup_tx: SyncSender<Result<(), String>>,
+    startup_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
 ) {
+    let mut startup = Some(startup_tx);
     let result = (|| {
         let host = cpal::default_host();
         let device = host
@@ -458,17 +472,22 @@ fn run_microphone_input(
             .and_then(|frames| frames.checked_mul(usize::from(format.channels)))
             .ok_or_else(|| "microphone packet size overflowed".to_string())?;
         let stream = build_input_stream(&device, &config, sample_format, packet_samples, queue)?;
+        if !matches!(shutdown_rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            return Ok(());
+        }
         stream
             .play()
             .map_err(|error| format!("start input stream: {error}"))?;
-        if startup_tx.send(Ok(())).is_err() || shutdown_rx.try_recv().is_ok() {
+        if startup.take().unwrap().send(Ok(())).is_err() || shutdown_rx.try_recv().is_ok() {
             return Ok::<_, String>(());
         }
         let _ = shutdown_rx.recv();
         Ok::<_, String>(())
     })();
-    if let Err(error) = result {
-        let _ = startup_tx.try_send(Err(error));
+    if let Err(error) = result
+        && let Some(tx) = startup
+    {
+        let _ = tx.send(Err(error));
     }
 }
 
@@ -536,19 +555,22 @@ where
     T: Sample + SizedSample,
     i16: FromSample<T>,
 {
-    let mut pending_samples = Vec::with_capacity(packet_samples);
+    let packet_bytes = packet_samples * 2 + 1;
+    let mut pending = Vec::with_capacity(packet_bytes);
+    pending.push(MSG_SNDIN_DATA);
     device
         .build_input_stream::<T, _, _>(
             config,
             move |input, _| {
                 for sample in input {
-                    pending_samples.push(i16::from_sample(*sample));
-                    if pending_samples.len() == packet_samples {
-                        let mut packet = Vec::with_capacity(packet_samples * 2);
-                        for sample in pending_samples.drain(..) {
-                            packet.extend_from_slice(&sample.to_le_bytes());
-                        }
-                        queue.push(packet);
+                    pending.extend_from_slice(&i16::from_sample(*sample).to_le_bytes());
+                    if pending.len() == packet_bytes {
+                        let next = queue
+                            .recycled
+                            .pop()
+                            .unwrap_or_else(|| Vec::with_capacity(packet_bytes));
+                        queue.push(std::mem::replace(&mut pending, next));
+                        pending.push(MSG_SNDIN_DATA);
                     }
                 }
             },
@@ -561,6 +583,37 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_reply_precedes_queued_capture_and_failed_open_never_sends_pcm() {
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let client = AudioInputClient::new(tx);
+        client.queue.push(vec![6, 0x34, 0x12]);
+        assert!(client.drain_messages().is_empty());
+        client.queue.state.store(OPENED, Ordering::Release);
+        let wire: Vec<_> = client
+            .drain_messages()
+            .into_iter()
+            .map(|message| ironrdp_core::encode_vec(&*message).unwrap())
+            .collect();
+        assert_eq!(
+            wire,
+            [
+                vec![7, 0, 0, 0, 0],
+                vec![4, 0, 0, 0, 0],
+                vec![5],
+                vec![6, 0x34, 0x12]
+            ]
+        );
+        client.queue.push(vec![6, 0x78, 0x56]);
+        client.queue.state.store(FAILED, Ordering::Release);
+        let wire: Vec<_> = client
+            .drain_messages()
+            .into_iter()
+            .map(|message| ironrdp_core::encode_vec(&*message).unwrap())
+            .collect();
+        assert_eq!(wire, [vec![4, 1, 0, 0, 0]]);
+    }
 
     #[test]
     fn parses_pcm_wave_format_and_skips_extra_data() {

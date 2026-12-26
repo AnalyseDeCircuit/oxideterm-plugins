@@ -5,28 +5,19 @@ mod bridge;
 mod scancodes;
 
 use std::io::{self, BufReader, BufWriter, Write};
-use std::sync::{Arc, Mutex};
 
 use oxide_spice_helper_protocol::{HelperEvent, HelperHello, HelperRequest};
 use oxideterm_remote_desktop::{
     RemoteDesktopErrorCategory, RemoteDesktopHelperEvent, RemoteDesktopHelperRequest,
-    RemoteDesktopProtocol, RemoteDesktopSecret, read_request_line, write_event_line,
+    RemoteDesktopProtocol, RemoteDesktopSecret, read_request_line,
 };
 use tokio::sync::mpsc;
 
 use crate::bridge::{SpiceConnectConfig, SpiceSessionBridge, build_connect_options};
 
-type EventWriter = Arc<Mutex<BufWriter<io::Stdout>>>;
-
-fn send_event(writer: &EventWriter, event: &RemoteDesktopHelperEvent) -> Result<(), String> {
-    let mut guard = writer
-        .lock()
-        .map_err(|_| "SPICE event writer lock poisoned.".to_string())?;
-    write_event_line(&mut *guard, event).map_err(|e| format!("SPICE event write failed: {e}"))?;
-    guard
-        .flush()
-        .map_err(|e| format!("SPICE event flush failed: {e}"))
-}
+#[path = "../../../shared/desktop_writer.rs"]
+mod event_writer;
+use event_writer::{SharedEventWriter as EventWriter, send_event};
 
 fn main() {
     if let Err(error) = run() {
@@ -49,10 +40,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string());
     }
     let mut reader = BufReader::new(io::stdin());
-    let writer: EventWriter = Arc::new(Mutex::new(BufWriter::with_capacity(
-        256 * 1024,
-        io::stdout(),
-    )));
+    let writer = EventWriter::stdio();
 
     let Some(first) = read_request_line(&mut reader).map_err(|e| e.to_string())? else {
         return Ok(());
@@ -76,7 +64,7 @@ fn run() -> Result<(), String> {
             if protocol != RemoteDesktopProtocol::Spice {
                 send_event(
                     &writer,
-                    &RemoteDesktopHelperEvent::ConnectionFailure {
+                    RemoteDesktopHelperEvent::ConnectionFailure {
                         message: "SPICE helper received a non-SPICE connect request.".into(),
                         category: Some(RemoteDesktopErrorCategory::Configuration),
                     },
@@ -110,7 +98,7 @@ fn run() -> Result<(), String> {
             if protocol != RemoteDesktopProtocol::Spice {
                 send_event(
                     &writer,
-                    &RemoteDesktopHelperEvent::ConnectionFailure {
+                    RemoteDesktopHelperEvent::ConnectionFailure {
                         message: "SPICE helper received a non-SPICE connect request.".into(),
                         category: Some(RemoteDesktopErrorCategory::Configuration),
                     },
@@ -136,7 +124,7 @@ fn run() -> Result<(), String> {
         _ => {
             send_event(
                 &writer,
-                &RemoteDesktopHelperEvent::ConnectionFailure {
+                RemoteDesktopHelperEvent::ConnectionFailure {
                     message: "SPICE helper expected an initial connect request.".into(),
                     category: Some(RemoteDesktopErrorCategory::Configuration),
                 },
@@ -153,7 +141,7 @@ fn run() -> Result<(), String> {
     if needs_auth_challenge {
         send_event(
             &writer,
-            &RemoteDesktopHelperEvent::CredentialsRequired {
+            RemoteDesktopHelperEvent::CredentialsRequired {
                 challenge_id: "spice-auth".into(),
             },
         )?;
@@ -175,7 +163,7 @@ fn run() -> Result<(), String> {
         oxideterm_pcm_audio::HostAudioRoutingBridge::new(move |active, generation| {
             let _ = send_event(
                 &routing_writer,
-                &RemoteDesktopHelperEvent::AudioPlaybackState { active, generation },
+                RemoteDesktopHelperEvent::AudioPlaybackState { active, generation },
             );
         })
     });
@@ -210,13 +198,17 @@ fn run() -> Result<(), String> {
     if let Err(message) = result {
         let _ = send_event(
             &writer,
-            &RemoteDesktopHelperEvent::ConnectionFailure {
+            RemoteDesktopHelperEvent::ConnectionFailure {
                 message,
                 category: Some(RemoteDesktopErrorCategory::Protocol),
             },
         );
     }
-    let _ = stdin_thread.join();
+    drop(host_req_rx);
+    // stdin may still be waiting for the host after a remote disconnect.
+    if stdin_thread.is_finished() {
+        let _ = stdin_thread.join();
+    }
     Ok(())
 }
 
@@ -229,11 +221,12 @@ async fn run_bridge_session(
 ) -> Result<(), String> {
     let connect_options = build_connect_options(&config, password.as_ref())?;
     let (spice_req_tx, spice_req_rx) = mpsc::channel::<HelperRequest>(128);
-    let (spice_evt_tx, mut spice_evt_rx) = mpsc::channel::<HelperEvent>(128);
+    let (spice_evt_tx, mut spice_evt_rx) = mpsc::channel::<HelperEvent>(2);
 
+    let (record_tx, mut record_rx) = mpsc::channel(8);
     let mut bridge = SpiceSessionBridge::new(config)
         .with_host_audio_routing(audio_routing)
-        .with_spice_request_tx(spice_req_tx.clone());
+        .with_record_tx(record_tx);
 
     let helper_task = tokio::spawn(async move {
         oxide_spice_helper::run_in_process(spice_req_rx, spice_evt_tx).await
@@ -254,6 +247,11 @@ async fn run_bridge_session(
 
     loop {
         tokio::select! {
+            Some(packet) = record_rx.recv() => {
+                if spice_req_tx.capacity() > 1 && let Some(packet) = bridge.record_packet(packet) {
+                    if spice_req_tx.send(packet).await.is_err() { break; }
+                }
+            }
             maybe_req = host_req_rx.recv() => {
                 let Some(req) = maybe_req else {
                     let _ = spice_req_tx.send(HelperRequest::Close).await;
@@ -262,7 +260,7 @@ async fn run_bridge_session(
                 let is_close = matches!(req, RemoteDesktopHelperRequest::Close);
                 let (spice_reqs, host_evts) = bridge.handle_host_request(req);
                 for evt in host_evts {
-                    send_event(&writer, &evt)?;
+                    send_event(&writer, evt)?;
                 }
                 for sreq in spice_reqs {
                     if spice_req_tx.send(sreq).await.is_err() {
@@ -279,7 +277,7 @@ async fn run_bridge_session(
                 };
                 let (host_evts, spice_reqs) = bridge.handle_spice_event(evt);
                 for hevt in host_evts {
-                    send_event(&writer, &hevt)?;
+                    send_event(&writer, hevt)?;
                 }
                 for sreq in spice_reqs {
                     if spice_req_tx.send(sreq).await.is_err() {
@@ -290,10 +288,13 @@ async fn run_bridge_session(
         }
     }
 
-    // Drop bridge before spice_req_tx so any active microphone capture thread
-    // stops and releases its cloned sender before waiting for helper_task.
     drop(bridge);
+    drop(record_rx);
     drop(spice_req_tx);
-    let _ = helper_task.await;
-    Ok(())
+    // Keep consuming the tail while the helper closes its bounded event queue.
+    while spice_evt_rx.recv().await.is_some() {}
+    helper_task
+        .await
+        .map_err(|err| format!("SPICE worker failed: {err}"))?
+        .map_err(|err| format!("SPICE session failed: {err}"))
 }

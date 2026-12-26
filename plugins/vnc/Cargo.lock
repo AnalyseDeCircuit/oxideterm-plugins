@@ -325,6 +325,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -694,8 +709,8 @@ dependencies = [
 
 [[package]]
 name = "ironrdp-cliprdr-format"
-version = "0.3.0"
-source = "git+https://github.com/AnalyseDeCircuit/IronRDP?rev=49b65c750564f229b04beb583315b11d2749f3a8#49b65c750564f229b04beb583315b11d2749f3a8"
+version = "0.3.1"
+source = "git+https://github.com/Devolutions/IronRDP?rev=148a65df2f089d6ee436b2519f02b5dbb81ea157#148a65df2f089d6ee436b2519f02b5dbb81ea157"
 dependencies = [
  "ironrdp-core",
  "png",
@@ -704,7 +719,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-core"
 version = "0.3.1"
-source = "git+https://github.com/AnalyseDeCircuit/IronRDP?rev=49b65c750564f229b04beb583315b11d2749f3a8#49b65c750564f229b04beb583315b11d2749f3a8"
+source = "git+https://github.com/Devolutions/IronRDP?rev=148a65df2f089d6ee436b2519f02b5dbb81ea157#148a65df2f089d6ee436b2519f02b5dbb81ea157"
 dependencies = [
  "ironrdp-error",
 ]
@@ -712,7 +727,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-error"
 version = "0.2.1"
-source = "git+https://github.com/AnalyseDeCircuit/IronRDP?rev=49b65c750564f229b04beb583315b11d2749f3a8#49b65c750564f229b04beb583315b11d2749f3a8"
+source = "git+https://github.com/Devolutions/IronRDP?rev=148a65df2f089d6ee436b2519f02b5dbb81ea157#148a65df2f089d6ee436b2519f02b5dbb81ea157"
 
 [[package]]
 name = "itoa"
@@ -1097,7 +1112,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2",
  "objc2",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -1202,15 +1220,17 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-pcm-audio"
-version = "2.4.3"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=7a75357bfd7bd1955dcaa95bcfbc061f9b757143#7a75357bfd7bd1955dcaa95bcfbc061f9b757143"
+version = "0.1.0"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e85f5bf67fa21d912fefb54b582c86cf92d3117#4e85f5bf67fa21d912fefb54b582c86cf92d3117"
 dependencies = [
  "block2",
  "cpal",
+ "crossbeam-queue",
  "objc2",
  "objc2-avf-audio",
  "objc2-core-audio",
  "objc2-foundation",
+ "tracing",
 ]
 
 [[package]]
@@ -1229,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.6"
+version = "0.2.8"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",
@@ -1847,6 +1867,34 @@ checksum = "1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "tracing"
+version = "0.1.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
+dependencies = [
+ "pin-project-lite",
+ "tracing-attributes",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-attributes"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "tracing-core"
+version = "0.1.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "typenum"

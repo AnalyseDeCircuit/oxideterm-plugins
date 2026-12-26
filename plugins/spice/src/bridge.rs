@@ -4,7 +4,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 
 use oxide_spice_helper_protocol::{
@@ -268,9 +271,21 @@ pub(crate) fn map_video_codecs(
     match value {
         RemoteDesktopSpiceVideoCodec::Auto => None,
         RemoteDesktopSpiceVideoCodec::Mjpeg => Some(vec![HelperVideoCodec::Mjpeg]),
-        RemoteDesktopSpiceVideoCodec::Vp8 => Some(vec![HelperVideoCodec::Vp8]),
-        RemoteDesktopSpiceVideoCodec::H264 => Some(vec![HelperVideoCodec::H264]),
-        RemoteDesktopSpiceVideoCodec::Vp9 => Some(vec![HelperVideoCodec::Vp9]),
+        RemoteDesktopSpiceVideoCodec::Vp8 if cfg!(feature = "video-vpx") => {
+            Some(vec![HelperVideoCodec::Vp8])
+        }
+        RemoteDesktopSpiceVideoCodec::H264 if cfg!(feature = "video-h264") => {
+            Some(vec![HelperVideoCodec::H264])
+        }
+        RemoteDesktopSpiceVideoCodec::Vp9 if cfg!(feature = "video-vpx") => {
+            Some(vec![HelperVideoCodec::Vp9])
+        }
+        _ => {
+            eprintln!(
+                "[oxideterm:spice] requested video decoder unavailable in this build; using MJPEG"
+            );
+            Some(vec![HelperVideoCodec::Mjpeg])
+        }
     }
 }
 
@@ -321,6 +336,8 @@ const SPICE_UPLOAD_MAX_IN_FLIGHT_CHUNKS: usize = 2;
 // Stay well below OxideSpice's MAX_HELPER_FILE_TRANSFERS (8) so large batches never hit Protocol errors.
 const SPICE_MAX_CONCURRENT_UPLOADS: usize = 4;
 
+type DisplayLayout = (u32, u32, Vec<(u8, u32, u32, u32, u32)>);
+
 struct SpiceDisplaySurface {
     width: u32,
     height: u32,
@@ -357,11 +374,18 @@ struct AudioChannelGain {
     volumes: Vec<u16>,
 }
 
+pub(crate) struct CapturedPacket {
+    channel_id: u8,
+    stream_generation: u64,
+    timestamp_ms: u32,
+    pcm_s16le: Vec<u8>,
+}
+
 struct SpiceRecordChannel {
     stream_generation: u64,
     sample_rate_hz: u32,
     channels: u16,
-    gain: Arc<RwLock<AudioChannelGain>>,
+    muted: Arc<AtomicBool>,
     _capture: PcmS16LeCapture,
 }
 
@@ -375,6 +399,12 @@ pub(crate) struct SpiceSessionBridge {
     last_pointer: (u32, u32),
     display_topology_origins: HashMap<u8, (u32, u32)>,
     displays: BTreeMap<u8, SpiceDisplaySurface>,
+    layout: DisplayLayout,
+    sources: HashMap<u8, (u64, u64)>,
+    desktop_epoch: u64,
+    awaiting_base: bool,
+    motion_fraction: (f32, f32),
+    shift_keys: u8,
     last_published_frame: Option<(u32, u32, u64)>,
     usbredir_channel_ids: Vec<u8>,
     webdav_channel_ids: Vec<u8>,
@@ -385,7 +415,7 @@ pub(crate) struct SpiceSessionBridge {
     pending_upload_queue: VecDeque<QueuedSpiceUpload>,
     active_uploads: HashMap<u64, PendingSpiceUpload>,
     upload_batches: HashMap<String, SpiceUploadBatch>,
-    spice_req_tx: Option<TokioSender<HelperRequest>>,
+    record_tx: Option<TokioSender<CapturedPacket>>,
     audio_playback: Option<PcmS16LePlayback>,
     audio_playback_format: Option<(u32, u16)>,
     audio_routing: Option<HostAudioRoutingBridge>,
@@ -400,7 +430,7 @@ impl Drop for SpiceSessionBridge {
     fn drop(&mut self) {
         self.stop_audio_playback();
         self.stop_audio_capture();
-        self.spice_req_tx = None;
+        self.record_tx = None;
     }
 }
 
@@ -421,6 +451,12 @@ impl SpiceSessionBridge {
             last_pointer: (0, 0),
             display_topology_origins: HashMap::new(),
             displays: BTreeMap::new(),
+            layout: DisplayLayout::default(),
+            sources: HashMap::new(),
+            desktop_epoch: 0,
+            awaiting_base: false,
+            motion_fraction: (0., 0.),
+            shift_keys: 0,
             last_published_frame: None,
             usbredir_channel_ids: Vec::new(),
             webdav_channel_ids: Vec::new(),
@@ -431,7 +467,7 @@ impl SpiceSessionBridge {
             pending_upload_queue: VecDeque::new(),
             active_uploads: HashMap::new(),
             upload_batches: HashMap::new(),
-            spice_req_tx: None,
+            record_tx: None,
             audio_playback: None,
             audio_playback_format: None,
             audio_routing: None,
@@ -451,12 +487,12 @@ impl SpiceSessionBridge {
         self
     }
 
-    pub(crate) fn with_spice_request_tx(mut self, tx: TokioSender<HelperRequest>) -> Self {
-        self.spice_req_tx = Some(tx);
+    pub(crate) fn with_record_tx(mut self, tx: TokioSender<CapturedPacket>) -> Self {
+        self.record_tx = Some(tx);
         self
     }
 
-    fn compute_display_layout(&self) -> (u32, u32, Vec<(u8, u32, u32, u32, u32)>) {
+    fn compute_display_layout(&self) -> DisplayLayout {
         if self.displays.is_empty() {
             return (0, 0, Vec::new());
         }
@@ -514,12 +550,13 @@ impl SpiceSessionBridge {
         (total_w, total_h, raw)
     }
 
-    fn composite_frame(
-        &mut self,
-        size: RemoteDesktopSize,
-        placements: &[(u8, u32, u32, u32, u32)],
-        graphics_epoch: u64,
-    ) -> Option<RemoteDesktopHelperEvent> {
+    fn composite_frame(&mut self) -> Option<RemoteDesktopHelperEvent> {
+        let size = RemoteDesktopSize {
+            width: self.layout.0,
+            height: self.layout.1,
+        };
+        let placements = &self.layout.2;
+        let graphics_epoch = self.desktop_epoch;
         if placements.is_empty() || size.width == 0 || size.height == 0 {
             return None;
         }
@@ -554,8 +591,8 @@ impl SpiceSessionBridge {
     }
 
     fn route_pointer(&self, x: u32, y: u32) -> (u32, u32, u8) {
-        let (_, _, placements) = self.compute_display_layout();
-        for &(id, ox, oy, w, h) in &placements {
+        let placements = &self.layout.2;
+        for &(id, ox, oy, w, h) in placements {
             if x >= ox && x < ox.saturating_add(w) && y >= oy && y < oy.saturating_add(h) {
                 return (x - ox, y - oy, id);
             }
@@ -586,7 +623,7 @@ impl SpiceSessionBridge {
             self.audio_playback_format = Some((sample_rate_hz, channels));
         }
         let playback = self.audio_playback.as_mut()?;
-        if let Err(error) = playback.start() {
+        if let Err(error) = playback.start_background() {
             eprintln!("[oxideterm:spice-audio] failed to start playback worker: {error}");
             return None;
         }
@@ -595,7 +632,7 @@ impl SpiceSessionBridge {
 
     fn stop_audio_playback(&mut self) {
         if let Some(playback) = self.audio_playback.as_mut() {
-            playback.stop();
+            playback.stop_background();
         }
     }
 
@@ -619,40 +656,33 @@ impl SpiceSessionBridge {
             return;
         }
         self.audio_record.remove(&channel_id);
-        let Some(request_tx) = self.spice_req_tx.clone() else {
+        let Some(request_tx) = self.record_tx.clone() else {
             return;
         };
-        let gain = Arc::new(RwLock::new(
+        let muted = Arc::new(AtomicBool::new(
             self.audio_record_settings
                 .get(&channel_id)
-                .cloned()
-                .unwrap_or_default(),
+                .is_some_and(|gain| gain.muted),
         ));
-        let capture_gain = Arc::clone(&gain);
+        let capture_muted = muted.clone();
         let capture_started_at = Instant::now();
         let frames_per_packet = usize::try_from(sample_rate_hz / 100)
             .unwrap_or(usize::MAX)
             .max(1);
-        match PcmS16LeCapture::start(
+        match PcmS16LeCapture::start_background(
             sample_rate_hz,
             channels,
             frames_per_packet,
             move |mut pcm_s16le| {
-                if let Ok(gain) = capture_gain.try_read() {
-                    if gain.muted {
-                        pcm_s16le.fill(0);
-                    } else {
-                        apply_spice_pcm_volume(
-                            &mut pcm_s16le,
-                            usize::from(channels),
-                            &gain.volumes,
-                        );
-                    }
+                if capture_muted.load(Ordering::Acquire) {
+                    pcm_s16le.fill(0);
                 }
                 let elapsed_ms =
                     (capture_started_at.elapsed().as_millis() % (u128::from(u32::MAX) + 1)) as u32;
-                let _ = request_tx.try_send(HelperRequest::RecordData {
+                // Drop late audio rather than stall CPAL or displace a keyboard edge.
+                let _ = request_tx.try_send(CapturedPacket {
                     channel_id,
+                    stream_generation,
                     timestamp_ms: start_timestamp_ms.wrapping_add(elapsed_ms),
                     pcm_s16le,
                 });
@@ -665,7 +695,7 @@ impl SpiceSessionBridge {
                         stream_generation,
                         sample_rate_hz,
                         channels,
-                        gain,
+                        muted,
                         _capture: capture,
                     },
                 );
@@ -674,6 +704,31 @@ impl SpiceSessionBridge {
                 eprintln!("[oxideterm:spice-audio] failed to start microphone capture: {error}");
             }
         }
+    }
+
+    pub(crate) fn record_packet(&self, packet: CapturedPacket) -> Option<HelperRequest> {
+        let CapturedPacket {
+            channel_id,
+            stream_generation,
+            timestamp_ms,
+            mut pcm_s16le,
+        } = packet;
+        let active = self.audio_record.get(&channel_id)?;
+        if active.stream_generation != stream_generation {
+            return None;
+        }
+        if let Some(gain) = self.audio_record_settings.get(&channel_id) {
+            if gain.muted {
+                pcm_s16le.fill(0);
+            } else {
+                apply_spice_pcm_volume(&mut pcm_s16le, active.channels as usize, &gain.volumes);
+            }
+        }
+        Some(HelperRequest::RecordData {
+            channel_id,
+            timestamp_ms,
+            pcm_s16le,
+        })
     }
 
     fn stop_audio_capture(&mut self) {
@@ -786,28 +841,49 @@ impl SpiceSessionBridge {
                 }
             }
             HelperEvent::Topology {
+                connection_generation,
                 display_channel_id,
                 graphics_epoch,
                 monitors,
                 ..
             } => {
-                let origin = monitors.first().map(|m| (m.x, m.y));
-                if origin != self.display_topology_origins.get(&display_channel_id).copied() {
-                    let previous = self.compute_display_layout();
-                    if let Some(origin) = origin {
-                        self.display_topology_origins.insert(display_channel_id, origin);
-                    } else {
-                        self.display_topology_origins.remove(&display_channel_id);
+                let source = (connection_generation, graphics_epoch);
+                if self
+                    .sources
+                    .get(&display_channel_id)
+                    .is_some_and(|old| *old > source)
+                {
+                    return (out_events, out_requests);
+                }
+                let changed = self.sources.insert(display_channel_id, source) != Some(source);
+                if let Some(monitor) = monitors.first() {
+                    self.display_topology_origins
+                        .insert(display_channel_id, (monitor.x, monitor.y));
+                } else {
+                    self.display_topology_origins.remove(&display_channel_id);
+                    self.displays.remove(&display_channel_id);
+                }
+                let layout = self.compute_display_layout();
+                if layout != self.layout || changed {
+                    self.layout = layout;
+                    if !self.awaiting_base {
+                        self.desktop_epoch = self.desktop_epoch.saturating_add(1);
                     }
-                    let layout = self.compute_display_layout();
-                    if layout != previous {
-                        let (width, height, placements) = layout;
-                        let size = RemoteDesktopSize { width, height };
-                        out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
+                    self.last_published_frame = None;
+                    if self.layout.2.is_empty() {
+                        if self.announced_connected && !self.awaiting_base {
+                            self.awaiting_base = true;
+                            out_events.push(RemoteDesktopHelperEvent::FrameStreamReset {
+                                graphics_epoch: self.desktop_epoch,
+                            });
+                        }
+                    } else {
+                        out_events.extend(self.composite_frame());
                     }
                 }
             }
             HelperEvent::Frame {
+                connection_generation,
                 graphics_epoch,
                 display_channel_id,
                 surface_id,
@@ -828,6 +904,16 @@ impl SpiceSessionBridge {
                     Some(bytes) => bytes,
                     None => return (out_events, out_requests),
                 };
+                let source = (connection_generation, graphics_epoch);
+                if self
+                    .sources
+                    .get(&display_channel_id)
+                    .is_some_and(|old| *old > source)
+                {
+                    return (out_events, out_requests);
+                }
+                let source_changed =
+                    self.sources.insert(display_channel_id, source) != Some(source);
                 // Convert incoming RGBA8 once into GPUI's native opaque BGRA8 order.
                 convert_rgba_to_opaque_bgra(&mut pixels);
                 let is_full_rect = rect.x == 0
@@ -840,18 +926,22 @@ impl SpiceSessionBridge {
                     SpiceDisplaySurface {
                         width: surface_width,
                         height: surface_height,
-                        pixels: vec![0u8; expected_surface_bytes],
+                        pixels: Vec::new(),
                     }
                 });
                 if entry.width != surface_width || entry.height != surface_height {
                     layout_changed = true;
                     entry.width = surface_width;
                     entry.height = surface_height;
-                    entry.pixels = vec![0u8; expected_surface_bytes];
+                    entry.pixels.clear();
                 }
                 if is_full_rect && pixels.len() == expected_surface_bytes {
-                    entry.pixels.copy_from_slice(&pixels);
+                    entry.pixels.clone_from(&pixels);
                 } else {
+                    if source_changed {
+                        entry.pixels.clear();
+                    }
+                    entry.pixels.resize(expected_surface_bytes, 0);
                     blit_pixel_rect(
                         &mut entry.pixels,
                         surface_width as usize,
@@ -864,7 +954,15 @@ impl SpiceSessionBridge {
                     );
                 }
 
-                let (total_w, total_h, placements) = self.compute_display_layout();
+                if layout_changed {
+                    self.layout = self.compute_display_layout();
+                }
+                if !self.awaiting_base && (layout_changed || source_changed) {
+                    self.desktop_epoch = self.desktop_epoch.saturating_add(1);
+                }
+                self.awaiting_base = false;
+                let graphics_epoch = self.desktop_epoch;
+                let (total_w, total_h, placements) = (self.layout.0, self.layout.1, &self.layout.2);
                 let Some(&(_, ox, oy, _, _)) = placements
                     .iter()
                     .find(|&&(id, _, _, _, _)| id == display_channel_id)
@@ -885,10 +983,26 @@ impl SpiceSessionBridge {
                     .is_some_and(|(w, h, _)| w == total_w && h == total_h);
                 let emit_full_frame = !cache_size_matches
                     || layout_changed
+                    || source_changed
                     || (self.displays.len() == 1 && full_refresh && is_full_rect);
 
                 if emit_full_frame {
-                    out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
+                    if placements.len() == 1
+                        && is_full_rect
+                        && pixels.len() == expected_surface_bytes
+                    {
+                        self.last_published_frame = Some((total_w, total_h, graphics_epoch));
+                        out_events.push(RemoteDesktopHelperEvent::Frame {
+                            frame: RemoteDesktopFrame::new(
+                                size,
+                                RemoteDesktopFrameFormat::Bgra8,
+                                pixels,
+                            )
+                            .with_graphics_epoch(graphics_epoch),
+                        });
+                    } else {
+                        out_events.extend(self.composite_frame());
+                    }
                 } else {
                     let dest_x = ox.saturating_add(rect.x.max(0) as u32);
                     let dest_y = oy.saturating_add(rect.y.max(0) as u32);
@@ -937,9 +1051,10 @@ impl SpiceSessionBridge {
                     }
                     // Cursor positions are relative to their display, while the host paints one desktop.
                     let origin = if self.displays.len() > 1 {
-                        self.compute_display_layout()
+                        self.layout
                             .2
-                            .into_iter()
+                            .iter()
+                            .copied()
                             .find(|&(id, ..)| id == channel_id)
                             .map(|(_, x, y, ..)| (x, y))
                     } else {
@@ -1165,6 +1280,9 @@ impl SpiceSessionBridge {
                 out_events.push(RemoteDesktopHelperEvent::SpiceIsoStateChanged { mounted_name });
             }
             HelperEvent::MouseMode { mode } => {
+                if self.mouse_mode != Some(mode) {
+                    self.motion_fraction = (0., 0.);
+                }
                 self.mouse_mode = Some(mode);
                 let pointer_mode = match mode {
                     HelperMouseMode::Server => RemoteDesktopPointerMode::Relative,
@@ -1223,13 +1341,12 @@ impl SpiceSessionBridge {
                 mut pcm_s16le,
                 ..
             } => {
-                if discontinuity {
-                    self.stop_audio_playback();
+                if discontinuity && let Some(playback) = self.audio_playback.as_ref() {
+                    playback.reset();
                 }
                 if !self.audio_muted && !pcm_s16le.is_empty() {
-                    let volumes = self.audio_volumes.clone();
+                    apply_spice_pcm_volume(&mut pcm_s16le, channels as usize, &self.audio_volumes);
                     if let Some(playback) = self.ensure_audio_playback(sample_rate_hz, channels) {
-                        apply_spice_pcm_volume(&mut pcm_s16le, channels as usize, &volumes);
                         playback.push(&pcm_s16le);
                     }
                 }
@@ -1239,13 +1356,11 @@ impl SpiceSessionBridge {
                 volumes,
                 muted,
             } => {
-                let gain = AudioChannelGain { muted, volumes };
-                self.audio_record_settings.insert(channel_id, gain.clone());
-                if let Some(record) = self.audio_record.get(&channel_id)
-                    && let Ok(mut current) = record.gain.write()
-                {
-                    *current = gain;
+                if let Some(record) = self.audio_record.get(&channel_id) {
+                    record.muted.store(muted, Ordering::Release);
                 }
+                self.audio_record_settings
+                    .insert(channel_id, AudioChannelGain { muted, volumes });
             }
             HelperEvent::RecordState {
                 channel_id,
@@ -1329,9 +1444,15 @@ impl SpiceSessionBridge {
                 // Only server mouse mode accepts relative deltas; dropping them in
                 // client (absolute) mode avoids surfacing helper errors on every move.
                 if self.mouse_mode == Some(HelperMouseMode::Server) {
+                    let x = self.motion_fraction.0 + dx;
+                    let y = self.motion_fraction.1 + dy;
+                    self.motion_fraction = (x - x.round(), y - y.round());
+                    if x.round() == 0. && y.round() == 0. {
+                        return (out_requests, out_events);
+                    }
                     out_requests.push(HelperRequest::PointerMotion {
-                        dx: dx.round() as i32,
-                        dy: dy.round() as i32,
+                        dx: x.round() as i32,
+                        dy: y.round() as i32,
                         buttons: self.mouse_buttons_mask,
                     });
                 }
@@ -1361,22 +1482,40 @@ impl SpiceSessionBridge {
                 });
             }
             RemoteDesktopHelperRequest::Wheel { delta } if !self.config.read_only => {
-                if delta.y.abs() >= 0.5 {
-                    let btn = if delta.y > 0.0 {
+                for (horizontal, distance) in [(false, delta.y), (true, delta.x)] {
+                    if !distance.is_finite() || distance.abs() < 0.5 {
+                        continue;
+                    }
+                    // SPICE has no horizontal wheel code. Preserve held modifiers
+                    // while using the guest's Shift+wheel convention.
+                    let shift = horizontal && self.shift_keys == 0;
+                    if shift {
+                        out_requests.push(HelperRequest::KeyCode {
+                            code: 0x2a,
+                            state: HelperKeyState::Pressed,
+                        });
+                    }
+                    let button = if distance > 0. {
                         HelperMouseButton::WheelUp
                     } else {
                         HelperMouseButton::WheelDown
                     };
-                    out_requests.push(HelperRequest::MouseButton {
-                        button: btn,
-                        state: HelperButtonState::Pressed,
-                        buttons: self.mouse_buttons_mask,
-                    });
-                    out_requests.push(HelperRequest::MouseButton {
-                        button: btn,
-                        state: HelperButtonState::Released,
-                        buttons: self.mouse_buttons_mask,
-                    });
+                    let steps = (distance.abs() / 120.).round().clamp(1., 32.) as usize;
+                    for _ in 0..steps {
+                        for state in [HelperButtonState::Pressed, HelperButtonState::Released] {
+                            out_requests.push(HelperRequest::MouseButton {
+                                button,
+                                state,
+                                buttons: self.mouse_buttons_mask,
+                            });
+                        }
+                    }
+                    if shift {
+                        out_requests.push(HelperRequest::KeyCode {
+                            code: 0x2a,
+                            state: HelperKeyState::Released,
+                        });
+                    }
                 }
             }
             RemoteDesktopHelperRequest::Key { key, state } if !self.config.read_only => {
@@ -1390,6 +1529,16 @@ impl SpiceSessionBridge {
                         RemoteDesktopKeyState::Pressed => HelperKeyState::Pressed,
                         RemoteDesktopKeyState::Released => HelperKeyState::Released,
                     };
+                    let shift = match code {
+                        0x2a => 1,
+                        0x36 => 2,
+                        _ => 0,
+                    };
+                    if state == RemoteDesktopKeyState::Pressed {
+                        self.shift_keys |= shift;
+                    } else {
+                        self.shift_keys &= !shift;
+                    }
                     if is_ctrl_key {
                         self.ctrl_pressed = state == RemoteDesktopKeyState::Pressed;
                     }
@@ -1493,10 +1642,8 @@ impl SpiceSessionBridge {
                 }
             }
             RemoteDesktopHelperRequest::RequestFrame => {
-                if let Some((_, _, graphics_epoch)) = self.last_published_frame {
-                    let (width, height, placements) = self.compute_display_layout();
-                    let size = RemoteDesktopSize { width, height };
-                    out_events.extend(self.composite_frame(size, &placements, graphics_epoch));
+                if self.last_published_frame.is_some() {
+                    out_events.extend(self.composite_frame());
                 }
             }
             RemoteDesktopHelperRequest::SpiceMountIso { path } => {
@@ -2244,6 +2391,32 @@ mod tests {
         assert_eq!(&frame.bytes[0..4], &[0, 0, 255, 255]);
         assert_eq!(&frame.bytes[8..12], &[255, 0, 0, 255]);
 
+        // Display zero has not reset. Its source epoch is still one even after
+        // display one has used a larger counter.
+        let (delta, _) = bridge.handle_spice_event(HelperEvent::Frame {
+            multimedia_time: None,
+            connection_generation: 1,
+            graphics_epoch: 1,
+            display_channel_id: 0,
+            surface_id: 0,
+            surface_width: 2,
+            surface_height: 2,
+            rect: oxide_spice_helper_protocol::HelperRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            full_refresh: false,
+            format: oxide_spice_helper_protocol::HelperPixelFormat::Rgba8,
+            pixels: vec![255, 0, 0, 255],
+        });
+        let [RemoteDesktopHelperEvent::FrameUpdate { update }] = delta.as_slice() else {
+            panic!("expected desktop delta")
+        };
+        assert_eq!(update.graphics_epoch, frame.graphics_epoch);
+        assert_eq!(update.bytes, [0, 0, 255, 255]);
+
         // RequestFrame recomposites from live displays without keeping a duplicate backing buffer.
         let (_, recovery_events) =
             bridge.handle_host_request(RemoteDesktopHelperRequest::RequestFrame);
@@ -2499,6 +2672,58 @@ mod tests {
                 dy: -5,
                 buttons: 0
             }]
+        ));
+
+        let (reqs, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::RelativeMouseMove {
+            dx: 0.3,
+            dy: 0.3,
+        });
+        assert!(matches!(
+            reqs.as_slice(),
+            [HelperRequest::PointerMotion { dx: 1, dy: 1, .. }]
+        ));
+        let (wheel, _) = bridge.handle_host_request(RemoteDesktopHelperRequest::Wheel {
+            delta: oxideterm_remote_desktop::RemoteDesktopWheelDelta { x: 120., y: -240. },
+        });
+        assert!(matches!(
+            wheel.as_slice(),
+            [
+                HelperRequest::MouseButton {
+                    button: HelperMouseButton::WheelDown,
+                    state: HelperButtonState::Pressed,
+                    ..
+                },
+                HelperRequest::MouseButton {
+                    state: HelperButtonState::Released,
+                    ..
+                },
+                HelperRequest::MouseButton {
+                    button: HelperMouseButton::WheelDown,
+                    state: HelperButtonState::Pressed,
+                    ..
+                },
+                HelperRequest::MouseButton {
+                    state: HelperButtonState::Released,
+                    ..
+                },
+                HelperRequest::KeyCode {
+                    code: 0x2a,
+                    state: HelperKeyState::Pressed
+                },
+                HelperRequest::MouseButton {
+                    button: HelperMouseButton::WheelUp,
+                    state: HelperButtonState::Pressed,
+                    ..
+                },
+                HelperRequest::MouseButton {
+                    state: HelperButtonState::Released,
+                    ..
+                },
+                HelperRequest::KeyCode {
+                    code: 0x2a,
+                    state: HelperKeyState::Released
+                }
+            ]
         ));
 
         // Switching back to client mode announces absolute pointer mode and ignores deltas.

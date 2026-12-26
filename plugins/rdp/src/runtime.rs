@@ -157,7 +157,7 @@ pub(super) fn run_client_rdp_thread(
     runtime.block_on(async move {
         let mut graphics_epoch = config.graphics_epoch;
         'connection: {
-            let (connection_result, framed, egfx_bridge, display) = match connect_native_rdp(
+            let (connection_result, framed, display) = match connect_native_rdp(
                 &config,
                 &mut input_rx,
                 input_tx.clone(),
@@ -178,7 +178,6 @@ pub(super) fn run_client_rdp_thread(
                 &mut graphics_epoch,
                 &mut input_rx,
                 &client_output_tx,
-                &egfx_bridge,
                 &display,
             )
             .await

@@ -215,18 +215,17 @@ fn h264_frame_to_bgra(rect: RfbRect, frame: DecodedH264Frame) -> Result<Vec<u8>,
         return Err("OpenH264 output buffer length is invalid.".to_string());
     }
     let output_len = rect_byte_len(rect)?;
-    let mut bgra = vec![0; output_len];
-    for y in 0..rect_height {
-        let source_row_start = y * frame.width * 4;
-        let target_row_start = y * rect_width * 4;
-        for x in 0..rect_width {
-            let source = source_row_start + x * 4;
-            let target = target_row_start + x * 4;
-            bgra[target] = frame.rgba[source + 2];
-            bgra[target + 1] = frame.rgba[source + 1];
-            bgra[target + 2] = frame.rgba[source];
-            bgra[target + 3] = u8::MAX;
+    let mut bgra = frame.rgba;
+    if frame.width != rect_width {
+        for row in 1..rect_height {
+            let start = row * frame.width * 4;
+            bgra.copy_within(start..start + rect_width * 4, row * rect_width * 4);
         }
+    }
+    bgra.truncate(output_len);
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
     }
     Ok(bgra)
 }

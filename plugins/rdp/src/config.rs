@@ -44,6 +44,8 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         desktop_orientation: None,
         device_scale_factor: None,
         monitor_extended_layout: None,
+        dynamic_time_zone: None,
+        redirect_multiple_audio_devices: false,
         relative_mouse_input: false,
         keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
@@ -52,6 +54,7 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         connection_type,
         ime_file_name: String::new(),
         bitmap: Some(connector::BitmapConfig {
+            drawing_orders: false,
             lossy_compression: true,
             color_depth: 32,
             codecs,

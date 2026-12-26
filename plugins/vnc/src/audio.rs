@@ -84,7 +84,7 @@ impl QemuAudioSession {
         }
         match message {
             QemuAudioServerMessage::Start => {
-                self.server_streaming = match self.playback.start() {
+                self.server_streaming = match self.playback.start_background() {
                     Ok(()) => true,
                     Err(error) => {
                         eprintln!("[oxideterm:vnc-audio] playback unavailable: {error}");
@@ -97,7 +97,7 @@ impl QemuAudioSession {
             }
             QemuAudioServerMessage::Stop => {
                 self.server_streaming = false;
-                self.playback.stop();
+                self.playback.stop_background();
             }
             QemuAudioServerMessage::Data(_) => {}
         }
@@ -113,14 +113,14 @@ impl QemuAudioSession {
         }
         self.client_enabled = false;
         self.server_streaming = false;
-        self.playback.stop();
+        self.playback.stop_background();
     }
 
     /// Stops local playback after transport loss when no wire write is possible.
     pub(super) fn stop_local(&mut self) {
         self.client_enabled = false;
         self.server_streaming = false;
-        self.playback.stop();
+        self.playback.stop_background();
     }
 }
 
@@ -156,13 +156,21 @@ pub(super) fn handle_qemu_audio_event(
 impl Drop for QemuAudioSession {
     fn drop(&mut self) {
         // The playback backend owns and joins its device thread on drop.
-        self.playback.stop();
+        self.playback.stop_background();
     }
 }
 
 /// Parses QEMU's vendor audio payload after RFB message type 255.
+#[cfg(test)]
 pub(super) fn read_qemu_audio_server_message(
     reader: &mut impl Read,
+) -> Result<QemuAudioServerMessage, String> {
+    read_audio_into(reader, Vec::new())
+}
+
+pub(super) fn read_audio_into(
+    reader: &mut impl Read,
+    mut buffer: Vec<u8>,
 ) -> Result<QemuAudioServerMessage, String> {
     let subtype =
         read_u8(reader).map_err(|error| format!("VNC QEMU Audio subtype read failed: {error}"))?;
@@ -188,8 +196,10 @@ pub(super) fn read_qemu_audio_server_message(
                     "VNC QEMU Audio payload length {payload_len} splits a stereo PCM frame."
                 ));
             }
-            read_exact_vec(reader, payload_len)
-                .map(QemuAudioServerMessage::Data)
+            buffer.resize(payload_len, 0);
+            reader
+                .read_exact(&mut buffer)
+                .map(|()| QemuAudioServerMessage::Data(buffer))
                 .map_err(|error| format!("VNC QEMU Audio payload read failed: {error}"))
         }
         _ => Err(format!("Unsupported VNC QEMU Audio operation {operation}.")),
@@ -228,7 +238,7 @@ mod tests {
     fn next_write(receiver: &Receiver<VncIoCommand>) -> Vec<u8> {
         match receiver.try_recv().unwrap() {
             VncIoCommand::Write(message) => message,
-            VncIoCommand::Shutdown => panic!("expected VNC audio write"),
+            VncIoCommand::Shutdown | VncIoCommand::Motion(_) => panic!("expected VNC audio write"),
         }
     }
 

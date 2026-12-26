@@ -86,13 +86,6 @@ pub(super) fn write_vnc_owned_message_blocking(
         .map_err(|_| "VNC I/O command owner is unavailable.".to_string())
 }
 
-pub(super) fn send_event(
-    writer: &SharedEventWriter,
-    event: RemoteDesktopHelperEvent,
-) -> Result<(), String> {
-    writer.send(event)
-}
-
 pub(super) fn rect_byte_len(rect: RfbRect) -> Result<usize, String> {
     let pixels = usize::from(rect.width)
         .checked_mul(usize::from(rect.height))

@@ -11,6 +11,9 @@ pub(super) struct VncDecodeState {
     pub(super) depth: VncDepth,
     pub(super) wavelet_levels: u8,
     pub(super) file_transfer_advertised: bool,
+    pub(super) audio_data: Vec<u8>,
+    compressed: Vec<u8>,
+    zrle_output: Vec<u8>,
     zrle_decompressor: Decompress,
     zlib_decompressor: Decompress,
     tight: VncTightState,
@@ -214,6 +217,9 @@ impl VncDecodeState {
             depth: VncDepth::Full,
             wavelet_levels: 0,
             file_transfer_advertised: false,
+            audio_data: Vec::new(),
+            compressed: Vec::new(),
+            zrle_output: Vec::new(),
             zrle_decompressor: Decompress::new(true),
             zlib_decompressor: Decompress::new(true),
             tight: VncTightState::default(),
@@ -224,12 +230,26 @@ impl VncDecodeState {
 
 pub(super) fn vnc_frame_event_for_change(
     framebuffer: &VncFramebuffer,
-    change: VncFramebufferChange,
+    mut change: VncFramebufferChange,
     sent_initial_frame: &mut bool,
     force_base_frame: bool,
 ) -> RemoteDesktopHelperEvent {
     // Recovery requests rebuild the UI backing buffer from the helper's
     // complete framebuffer snapshot, even when the server reports a dirty rect.
+    if (force_base_frame || !*sent_initial_frame)
+        && let VncFramebufferChange::Updates(updates) = &mut change
+        && let [update] = updates.as_mut_slice()
+        && update.rect == RemoteDesktopRect::new(0, 0, framebuffer.width, framebuffer.height)
+    {
+        *sent_initial_frame = true;
+        return RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(
+                update.size,
+                update.format,
+                std::mem::take(&mut update.bytes),
+            ),
+        };
+    }
     if force_base_frame {
         *sent_initial_frame = true;
         return RemoteDesktopHelperEvent::Frame {
@@ -299,12 +319,15 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
             dirty_rects: 1,
             dirty_pixels: u64::from(*width) * u64::from(*height),
             side_events: 0,
+            ..Default::default()
         },
         VncServerEvent::ExtendedDesktopSize(update) if update.applies_layout() => {
             VncServerEventSummary {
                 dirty_rects: 1,
                 dirty_pixels: u64::from(update.layout.width) * u64::from(update.layout.height),
                 side_events: 1,
+                desktop_size: true,
+                ..Default::default()
             }
         }
         VncServerEvent::RawImage(rect, _) | VncServerEvent::CopyRect { dst: rect, .. } => {
@@ -312,6 +335,7 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
                 dirty_rects: 1,
                 dirty_pixels: rfb_rect_pixels(*rect),
                 side_events: 0,
+                ..Default::default()
             }
         }
         VncServerEvent::ClipboardText(_)
@@ -330,6 +354,27 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
             dirty_rects: 0,
             dirty_pixels: 0,
             side_events: 1,
+            desktop_size: matches!(event, VncServerEvent::ExtendedDesktopSize(_)),
+            input_or_audio: matches!(
+                event,
+                VncServerEvent::QemuAudioCapability
+                    | VncServerEvent::QemuAudio(_)
+                    | VncServerEvent::QemuExtendedKeyEvents
+                    | VncServerEvent::ExtendedMouseButtons
+                    | VncServerEvent::LockKeys(_)
+            ),
+            performance: matches!(
+                event,
+                VncServerEvent::ObservedCapability(_)
+                    | VncServerEvent::ServerFence(_)
+                    | VncServerEvent::EndOfContinuousUpdates
+            ),
+            host_events: matches!(
+                event,
+                VncServerEvent::ClipboardText(_)
+                    | VncServerEvent::CursorShape(_)
+                    | VncServerEvent::CursorHidden
+            ),
         },
         VncServerEvent::Batch(events) => {
             let mut summary = VncServerEventSummary::default();
@@ -341,6 +386,10 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
                 summary.dirty_pixels = summary
                     .dirty_pixels
                     .saturating_add(event_summary.dirty_pixels);
+                summary.input_or_audio |= event_summary.input_or_audio;
+                summary.desktop_size |= event_summary.desktop_size;
+                summary.performance |= event_summary.performance;
+                summary.host_events |= event_summary.host_events;
                 summary.side_events = summary
                     .side_events
                     .saturating_add(event_summary.side_events);
@@ -375,7 +424,8 @@ pub(super) fn read_vnc_event_after_type(
         },
         150 => Ok(VncServerEvent::EndOfContinuousUpdates),
         248 => read_server_fence(reader).map(VncServerEvent::ServerFence),
-        255 => read_qemu_audio_server_message(reader).map(VncServerEvent::QemuAudio),
+        255 => super::audio::read_audio_into(reader, std::mem::take(&mut decode_state.audio_data))
+            .map(VncServerEvent::QemuAudio),
         other => Err(format!("Unsupported VNC server message type {other}.")),
     }
 }
@@ -383,6 +433,14 @@ pub(super) fn read_vnc_event_after_type(
 pub(super) fn read_framebuffer_update(
     reader: &mut impl Read,
     decode_state: &mut VncDecodeState,
+) -> Result<VncServerEvent, String> {
+    read_framebuffer_update_with(reader, decode_state, |_| Ok(()))
+}
+
+pub(super) fn read_framebuffer_update_with<R: Read>(
+    reader: &mut R,
+    decode_state: &mut VncDecodeState,
+    mut service_input: impl FnMut(&mut R) -> Result<(), String>,
 ) -> Result<VncServerEvent, String> {
     let _padding =
         read_u8(reader).map_err(|error| format!("VNC framebuffer padding read failed: {error}"))?;
@@ -399,11 +457,14 @@ pub(super) fn read_framebuffer_update(
     } else {
         usize::from(rect_count)
     };
-    let mut events = Vec::with_capacity(actual_limit);
+    let mut events = Vec::with_capacity(actual_limit.min(64));
     let mut budget = VncFramebufferUpdateBudget::default();
     let mut found_last_rect = false;
 
-    for _ in 0..actual_limit {
+    for index in 0..actual_limit {
+        if index != 0 {
+            service_input(reader)?;
+        }
         let header = read_exact_array::<12, _>(reader)
             .map_err(|error| format!("VNC framebuffer rect header read failed: {error}"))?;
         let rect = RfbRect {
@@ -454,7 +515,11 @@ pub(super) fn read_framebuffer_update(
                 if n > MAX_VNC_FRAME_BYTES {
                     return Err("VNC Zlib payload exceeds the frame limit.".into());
                 }
-                let compressed = read_exact_vec(reader, n).map_err(|e| e.to_string())?;
+                decode_state.compressed.resize(n, 0);
+                reader
+                    .read_exact(&mut decode_state.compressed)
+                    .map_err(|e| e.to_string())?;
+                let compressed = &decode_state.compressed;
                 let expected = pixels::wire_len(rect, decode_state.depth)?;
                 let data = inflate_zrle_payload(
                     &mut decode_state.zlib_decompressor,
@@ -723,9 +788,12 @@ pub(super) fn read_hextile_tile(
     let subencoding =
         read_u8(reader).map_err(|error| format!("VNC hextile subencoding read failed: {error}"))?;
     if subencoding & VNC_HEXTILE_RAW != 0 {
-        let raw = read_exact_vec(reader, rect_byte_len(tile)?)
+        let mut raw = [0; VNC_HEXTILE_TILE_SIZE as usize * VNC_HEXTILE_TILE_SIZE as usize * 4];
+        let raw = &mut raw[..rect_byte_len(tile)?];
+        reader
+            .read_exact(raw)
             .map_err(|error| format!("VNC hextile raw tile read failed: {error}"))?;
-        copy_hextile_tile(target, target_width, tile, &raw)?;
+        copy_hextile_tile(target, target_width, tile, raw)?;
         state.background = None;
         state.foreground = None;
         return Ok(());
@@ -858,17 +926,32 @@ pub(super) fn read_zrle_rect(
     if compressed_len > MAX_VNC_FRAME_BYTES {
         return Err("VNC ZRLE rectangle is larger than the helper limit.".to_string());
     }
-    let compressed = read_exact_vec(reader, compressed_len)
+    decode_state.compressed.resize(compressed_len, 0);
+    let compressed = &mut decode_state.compressed;
+    reader
+        .read_exact(compressed)
         .map_err(|error| format!("VNC ZRLE payload read failed: {error}"))?;
-    let decompressed = inflate_zrle_payload(
+    let decompressed = inflate_into(
+        std::mem::take(&mut decode_state.zrle_output),
         &mut decode_state.zrle_decompressor,
         &compressed,
         zrle_uncompressed_limit(rect)?,
     )?;
-    decode_trle_rect(&decompressed, rect, levels)
+    let result = decode_trle_rect(&decompressed, rect, levels);
+    decode_state.zrle_output = decompressed;
+    result
 }
 
 pub(super) fn inflate_zrle_payload(
+    decompressor: &mut Decompress,
+    compressed: &[u8],
+    output_limit: usize,
+) -> Result<Vec<u8>, String> {
+    inflate_into(Vec::new(), decompressor, compressed, output_limit)
+}
+
+fn inflate_into(
+    mut output: Vec<u8>,
     decompressor: &mut Decompress,
     compressed: &[u8],
     output_limit: usize,
@@ -878,7 +961,11 @@ pub(super) fn inflate_zrle_payload(
     // One extra byte lets the inflater prove that a payload exceeds the limit
     // instead of silently accepting output that exactly filled the buffer.
     let allocation_limit = output_limit.saturating_add(1);
-    let mut output = Vec::with_capacity(allocation_limit.min(VNC_ZRLE_OUTPUT_GROWTH_BYTES));
+    output.clear();
+    if output.capacity() > allocation_limit {
+        output = Vec::new();
+    }
+    output.reserve_exact(allocation_limit.min(VNC_ZRLE_OUTPUT_GROWTH_BYTES));
 
     loop {
         if output.len() == output.capacity() {
@@ -888,7 +975,9 @@ pub(super) fn inflate_zrle_payload(
             }
             // Grow in bounded steps so a small compressed payload cannot force
             // allocation of the rectangle's complete theoretical upper bound.
-            output.reserve_exact(remaining_capacity.min(VNC_ZRLE_OUTPUT_GROWTH_BYTES));
+            output.reserve_exact(
+                remaining_capacity.min(output.capacity().max(VNC_ZRLE_OUTPUT_GROWTH_BYTES)),
+            );
         }
 
         let total_in_before = decompressor.total_in();

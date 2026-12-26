@@ -151,7 +151,9 @@ impl VncAuthentication {
     }
 }
 
+type PendingMotion = Arc<Mutex<Option<(u16, u16, u16, bool)>>>;
 enum VncIoCommand {
+    Motion(PendingMotion),
     Write(Vec<u8>),
     Shutdown,
 }
@@ -212,10 +214,14 @@ struct VncReaderDiagnosticsCounters {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct VncServerEventSummary {
-    // The summary is safe for logs: it records counts and areas only.
+    // Keep payloads out of diagnostics and skip unrelated consumers.
     dirty_rects: u64,
     dirty_pixels: u64,
     side_events: u64,
+    input_or_audio: bool,
+    desktop_size: bool,
+    performance: bool,
+    host_events: bool,
 }
 
 impl VncDiagnostics {
@@ -891,6 +897,11 @@ fn handle_real_vnc_request(
     request: RemoteDesktopHelperRequest,
     config: &mut VncSessionConfig,
 ) -> Result<VncRequestAction, String> {
+    if !matches!(request, RemoteDesktopHelperRequest::MouseMove { .. })
+        && Arc::strong_count(&input_state.motion) > 1
+    {
+        input_state.motion = PendingMotion::default();
+    }
     match request {
         RemoteDesktopHelperRequest::Close => return Ok(VncRequestAction::Close),
         RemoteDesktopHelperRequest::Reconnect => {
@@ -927,19 +938,11 @@ fn handle_real_vnc_request(
         RemoteDesktopHelperRequest::MouseMove { x, y } if !config.read_only => {
             input_state.pointer.x = clamp_u32_to_u16(x);
             input_state.pointer.y = clamp_u32_to_u16(y);
-            connection.send_pointer(
+            connection.send_motion(
+                &input_state.motion,
                 input_state.pointer.x,
                 input_state.pointer.y,
                 input_state.pointer.buttons,
-            )?;
-            send_event(
-                event_writer,
-                RemoteDesktopHelperEvent::Cursor {
-                    x: u32::from(input_state.pointer.x),
-                    y: u32::from(input_state.pointer.y),
-                    width: 0,
-                    height: 0,
-                },
             )?;
         }
         RemoteDesktopHelperRequest::MouseButton { button, state } if !config.read_only => {
@@ -1096,6 +1099,7 @@ fn handle_real_vnc_request(
 
 #[derive(Default)]
 struct VncInputState {
+    motion: PendingMotion,
     pointer: VncPointerState,
     keyboard: VncKeyboardInputMapper,
 }
@@ -1208,11 +1212,15 @@ impl VncFramebuffer {
 
     #[cfg(test)]
     fn apply(&mut self, event: VncServerEvent) -> Option<VncFramebufferChange> {
-        self.try_apply(event)
+        self.try_apply(event, false)
             .expect("test framebuffer update allocation should succeed")
     }
 
-    fn try_apply(&mut self, event: VncServerEvent) -> Result<Option<VncFramebufferChange>, String> {
+    fn try_apply(
+        &mut self,
+        event: VncServerEvent,
+        base_requested: bool,
+    ) -> Result<Option<VncFramebufferChange>, String> {
         match event {
             VncServerEvent::SetResolution { width, height } => {
                 let next = try_opaque_bgra_buffer(u32::from(width), u32::from(height))?;
@@ -1231,15 +1239,97 @@ impl VncFramebuffer {
                 self.bgra = next;
                 Ok(Some(VncFramebufferChange::Full))
             }
-            VncServerEvent::RawImage(rect, data) => Ok(self.draw_rect(rect, data)),
-            VncServerEvent::CopyRect { dst, src_x, src_y } => Ok(self.copy_rect(dst, src_x, src_y)),
+            VncServerEvent::RawImage(rect, data) => {
+                Ok(self.draw_rect(rect, data).and_then(|(rect, data)| {
+                    let update = if let Some(bytes) = data {
+                        self.frame_update_from_bytes(rect, bytes)
+                    } else {
+                        self.frame_update(rect)?
+                    };
+                    Some(VncFramebufferChange::Updates(vec![update]))
+                }))
+            }
+            VncServerEvent::CopyRect { dst, src_x, src_y } => {
+                Ok(self.copy_rect(dst, src_x, src_y).and_then(|rect| {
+                    Some(VncFramebufferChange::Updates(vec![
+                        self.frame_update(rect)?,
+                    ]))
+                }))
+            }
             VncServerEvent::Batch(events) => {
-                let mut change = None;
+                // Decode order is authoritative. Merge only geometry, then take
+                // pixels from the final framebuffer, never from an older update.
+                let mut regions = Vec::new();
+                let mut single = None;
+                let mut full = false;
                 for event in events {
-                    let incoming = self.try_apply(event)?;
-                    change = self.merge_framebuffer_change(change, incoming)?;
+                    match event {
+                        VncServerEvent::RawImage(rect, bytes) => {
+                            if let Some((rect, data)) = self.draw_rect(rect, bytes) {
+                                if !full {
+                                    if base_requested
+                                        && rect.width as u32 == self.width
+                                        && rect.height as u32 == self.height
+                                        && data.is_some()
+                                    {
+                                        regions.clear();
+                                        push_region(&mut regions, rect);
+                                        single = data;
+                                    } else if base_requested {
+                                        full = true;
+                                    } else {
+                                        single = if regions.is_empty() { data } else { None };
+                                        push_region(&mut regions, rect);
+                                    }
+                                }
+                            }
+                        }
+                        VncServerEvent::CopyRect { dst, src_x, src_y } => {
+                            if let Some(rect) = self.copy_rect(dst, src_x, src_y) {
+                                full |= base_requested;
+                                if !full {
+                                    single = None;
+                                    push_region(&mut regions, rect);
+                                }
+                            }
+                        }
+                        VncServerEvent::SetResolution { .. }
+                        | VncServerEvent::ExtendedDesktopSize(_) => {
+                            if self.try_apply(event, true)?.is_some() {
+                                full = true;
+                            }
+                        }
+                        VncServerEvent::Batch(nested) => {
+                            full |= self
+                                .try_apply(VncServerEvent::Batch(nested), true)?
+                                .is_some();
+                        }
+                        _ => {}
+                    }
                 }
-                Ok(change)
+                if regions.is_empty() && !full {
+                    return Ok(None);
+                }
+                let area: u64 = regions
+                    .iter()
+                    .map(|r| u64::from(r.width) * u64::from(r.height))
+                    .sum();
+                if full
+                    || (single.is_none() && area >= u64::from(self.width) * u64::from(self.height))
+                {
+                    return Ok(Some(VncFramebufferChange::Full));
+                }
+                let mut updates = Vec::with_capacity(regions.len());
+                for region in regions {
+                    let rect = remote_rect_to_rfb(region).ok_or("Invalid dirty region")?;
+                    updates.push(if let Some(bytes) = single.take() {
+                        self.frame_update_from_bytes(rect, bytes)
+                    } else {
+                        self.frame_update(rect)
+                            .ok_or("Invalid framebuffer region")?
+                    });
+                }
+                Ok(Some(VncFramebufferChange::Updates(updates)))
             }
             VncServerEvent::ClipboardText(_)
             | VncServerEvent::ClipboardExtended(_)
@@ -1292,7 +1382,11 @@ impl VncFramebuffer {
         )
     }
 
-    fn draw_rect(&mut self, rect: RfbRect, mut data: Vec<u8>) -> Option<VncFramebufferChange> {
+    fn draw_rect(
+        &mut self,
+        rect: RfbRect,
+        mut data: Vec<u8>,
+    ) -> Option<(RfbRect, Option<Vec<u8>>)> {
         if self.width == 0 || self.height == 0 {
             return None;
         }
@@ -1303,10 +1397,13 @@ impl VncFramebuffer {
         }
         data.truncate(needed);
         set_bgra_alpha_opaque(&mut data);
-        let mut clipped_bytes = (clipped != rect).then(|| {
-            Vec::with_capacity(usize::from(clipped.width) * usize::from(clipped.height) * 4)
-        });
-
+        if clipped == rect
+            && u32::from(rect.width) == self.width
+            && u32::from(rect.height) == self.height
+        {
+            self.bgra.copy_from_slice(&data);
+            return Some((clipped, Some(data)));
+        }
         for y in 0..u32::from(clipped.height) {
             let src_y = u32::from(clipped.y - rect.y) + y;
             let src_start =
@@ -1317,17 +1414,11 @@ impl VncFramebuffer {
             let dst_end = dst_start + (u32::from(clipped.width) * 4) as usize;
             let dst_row = &mut self.bgra[dst_start..dst_end];
             dst_row.copy_from_slice(&data[src_start..src_end]);
-            if let Some(clipped_bytes) = clipped_bytes.as_mut() {
-                clipped_bytes.extend_from_slice(&data[src_start..src_end]);
-            }
         }
-        let update_bytes = clipped_bytes.unwrap_or(data);
-        Some(VncFramebufferChange::Updates(vec![
-            self.frame_update_from_bytes(clipped, update_bytes),
-        ]))
+        Some((clipped, (clipped == rect).then_some(data)))
     }
 
-    fn copy_rect(&mut self, dst: RfbRect, src_x: u16, src_y: u16) -> Option<VncFramebufferChange> {
+    fn copy_rect(&mut self, dst: RfbRect, src_x: u16, src_y: u16) -> Option<RfbRect> {
         if self.width == 0 || self.height == 0 || dst.width == 0 || dst.height == 0 {
             return None;
         }
@@ -1349,20 +1440,11 @@ impl VncFramebuffer {
         if copy_w == 0 || copy_h == 0 {
             return None;
         }
-        let mut scratch = vec![0; copy_w as usize * copy_h as usize * 4];
-        for y in 0..copy_h {
-            let src_start = (((src_y + y) * self.width + src_x) * 4) as usize;
-            let src_end = src_start + (copy_w * 4) as usize;
-            let tmp_start = (y * copy_w * 4) as usize;
-            let tmp_end = tmp_start + (copy_w * 4) as usize;
-            scratch[tmp_start..tmp_end].copy_from_slice(&self.bgra[src_start..src_end]);
-        }
-        for y in 0..copy_h {
-            let tmp_start = (y * copy_w * 4) as usize;
-            let tmp_end = tmp_start + (copy_w * 4) as usize;
-            let dst_start = (((dst_y + y) * self.width + dst_x) * 4) as usize;
-            let dst_end = dst_start + (copy_w * 4) as usize;
-            self.bgra[dst_start..dst_end].copy_from_slice(&scratch[tmp_start..tmp_end]);
+        for row in 0..copy_h {
+            let y = if dst_y > src_y { copy_h - row - 1 } else { row };
+            let src = (((src_y + y) * self.width + src_x) * 4) as usize;
+            let dst = (((dst_y + y) * self.width + dst_x) * 4) as usize;
+            self.bgra.copy_within(src..src + copy_w as usize * 4, dst);
         }
         let rect = RfbRect {
             x: dst.x,
@@ -1370,9 +1452,7 @@ impl VncFramebuffer {
             width: copy_w as u16,
             height: copy_h as u16,
         };
-        Some(VncFramebufferChange::Updates(vec![
-            self.frame_update_from_bytes(rect, scratch),
-        ]))
+        Some(rect)
     }
 
     fn clipped_rect(&self, rect: RfbRect) -> Option<RfbRect> {
@@ -1406,69 +1486,31 @@ impl VncFramebuffer {
         }
         Some(bytes)
     }
+}
 
-    fn merge_framebuffer_change(
-        &self,
-        existing: Option<VncFramebufferChange>,
-        incoming: Option<VncFramebufferChange>,
-    ) -> Result<Option<VncFramebufferChange>, String> {
-        match (existing, incoming) {
-            (Some(VncFramebufferChange::Full), _) | (_, Some(VncFramebufferChange::Full)) => {
-                Ok(Some(VncFramebufferChange::Full))
-            }
-            (
-                Some(VncFramebufferChange::Updates(mut updates)),
-                Some(VncFramebufferChange::Updates(incoming_updates)),
-            ) => {
-                for update in incoming_updates {
-                    self.push_bounded_frame_update(&mut updates, update)?;
-                }
-                let updated_pixels = updates
-                    .iter()
-                    .map(|update| {
-                        u64::from(update.rect.width).saturating_mul(u64::from(update.rect.height))
-                    })
-                    .fold(0_u64, u64::saturating_add);
-                let framebuffer_pixels =
-                    u64::from(self.width).saturating_mul(u64::from(self.height));
-                if updated_pixels >= framebuffer_pixels {
-                    Ok(Some(VncFramebufferChange::Full))
-                } else {
-                    Ok(Some(VncFramebufferChange::Updates(updates)))
-                }
-            }
-            (Some(change), None) | (None, Some(change)) => Ok(Some(change)),
-            (None, None) => Ok(None),
+fn push_region(regions: &mut Vec<RemoteDesktopRect>, rect: RfbRect) {
+    let incoming = RemoteDesktopRect::new(
+        rect.x.into(),
+        rect.y.into(),
+        rect.width.into(),
+        rect.height.into(),
+    );
+    for prev in regions.iter_mut().rev() {
+        if let Some(union) = prev.union(incoming)
+            && u64::from(union.width) * u64::from(union.height)
+                <= u64::from(prev.width) * u64::from(prev.height)
+                    + u64::from(incoming.width) * u64::from(incoming.height)
+        {
+            *prev = union;
+            return;
         }
     }
-
-    fn push_bounded_frame_update(
-        &self,
-        updates: &mut Vec<RemoteDesktopFrameUpdate>,
-        incoming: RemoteDesktopFrameUpdate,
-    ) -> Result<(), String> {
-        for existing in updates.iter_mut().rev() {
-            if existing.merge(&incoming) {
-                // The merge call already copied the newer pixels into this update.
-                return Ok(());
-            }
-        }
-        updates.push(incoming);
-        while updates.len() > VNC_MAX_FRAME_UPDATE_REGIONS {
-            let (first, second, union) = smallest_frame_update_union(updates)
-                .ok_or_else(|| "VNC dirty regions could not be bounded.".to_string())?;
-            updates.swap_remove(second);
-            updates.swap_remove(first);
-            let union = remote_rect_to_rfb(union)
-                .ok_or_else(|| "VNC merged dirty region exceeds protocol bounds.".to_string())?;
-            let merged = self
-                .frame_update(union)
-                .ok_or_else(|| "VNC merged dirty region is outside the framebuffer.".to_string())?;
-            // The framebuffer contains every update applied so far, so the
-            // merged snapshot safely supersedes all earlier overlapping regions.
-            updates.push(merged);
-        }
-        Ok(())
+    regions.push(incoming);
+    if regions.len() > VNC_MAX_FRAME_UPDATE_REGIONS {
+        let (first, second, union) =
+            smallest_frame_update_union(regions).expect("clipped regions fit framebuffer");
+        regions[first] = union;
+        regions.swap_remove(second);
     }
 }
 
@@ -1511,14 +1553,14 @@ fn set_bgra_alpha_opaque(bytes: &mut [u8]) {
 }
 
 fn smallest_frame_update_union(
-    updates: &[RemoteDesktopFrameUpdate],
+    updates: &[RemoteDesktopRect],
 ) -> Option<(usize, usize, RemoteDesktopRect)> {
     let mut best = None;
     for first in 0..updates.len() {
         for second in (first + 1)..updates.len() {
-            let union = updates[first].rect.union(updates[second].rect)?;
+            let union = updates[first].union(updates[second])?;
             let union_pixels = u64::from(union.width).saturating_mul(u64::from(union.height));
-            let source_pixels = [updates[first].rect, updates[second].rect]
+            let source_pixels = [updates[first], updates[second]]
                 .into_iter()
                 .map(|rect| u64::from(rect.width).saturating_mul(u64::from(rect.height)))
                 .fold(0_u64, u64::saturating_add);
@@ -1551,6 +1593,7 @@ mod decode;
 mod desktop_size;
 mod encodings;
 mod error;
+#[path = "../../../shared/desktop_writer.rs"]
 mod event_writer;
 mod h264;
 mod input;
@@ -1572,7 +1615,7 @@ use encodings::*;
 mod pixels;
 mod zywrle;
 use error::*;
-use event_writer::SharedEventWriter;
+use event_writer::{SharedEventWriter, send_event};
 use h264::*;
 use input::*;
 use input_ext::*;

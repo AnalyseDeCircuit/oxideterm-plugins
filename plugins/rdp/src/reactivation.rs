@@ -37,6 +37,24 @@ pub(super) fn process_server_frame(
             {
                 return Ok(vec![ActiveStageOutput::DeactivateAll]);
             }
+            // Some xrdp servers repeat the final Font Map after activation.
+            McsMessage::SendDataIndication(data)
+                if data.channel_id == io_channel_id
+                    && data.user_data.get(14)
+                        == Some(&(ironrdp::pdu::rdp::headers::ShareDataPduType::FontMap as u8)) =>
+            {
+                if let Ok(control) =
+                    ironrdp::pdu::rdp::headers::decode_share_control(SendDataIndicationCtx {
+                        initiator_id: data.initiator_id,
+                        channel_id: data.channel_id,
+                        user_data: &data.user_data,
+                    })
+                    && let ShareControlPdu::Data(header) = control.pdu
+                    && matches!(header.share_data_pdu, ShareDataPdu::FontMap(_))
+                {
+                    return Ok(Vec::new());
+                }
+            }
             McsMessage::DisconnectProviderUltimatum(disconnect) => {
                 let reason = match disconnect.reason {
                     ironrdp::pdu::mcs::DisconnectReason::ProviderInitiated => {
@@ -259,6 +277,10 @@ mod tests {
         channels.insert(DrdynvcClient::new());
         channels.attach_channel_id(TypeId::of::<DrdynvcClient>(), DVC);
         ConnectionResult {
+            selected_protocol: ironrdp::pdu::nego::SecurityProtocol::SSL,
+            kerberos_authenticated: false,
+            rail_support_level: None,
+            drawing_orders_color_depth: None,
             io_channel_id: IO,
             user_channel_id: USER,
             message_channel_id: None,
@@ -381,6 +403,12 @@ mod tests {
     fn short_xrdp_deactivation_is_recognized_without_accepting_truncated_data() {
         let mut stage = stage();
         let mut image = DecodedImage::new(RDP_DECODED_FRAME_PIXEL_FORMAT, 320, 200);
+        let duplicate = share_data(ShareDataPdu::FontMap(FontPdu::default()));
+        assert!(
+            process_server_frame(&mut stage, &mut image, Action::X224, &duplicate, IO)
+                .unwrap()
+                .is_empty()
+        );
         // Wire header emitted by xrdp 0.9.24: totalLength=6, pduType=0x16, source=1001.
         let short = server_data(IO, &[6, 0, 0x16, 0, 0xe9, 3]);
         let full = control(ShareControlPdu::ServerDeactivateAll(
@@ -504,14 +532,13 @@ mod tests {
             write.write_all(&wire).await.unwrap();
             first
         };
-        let bridge = EgfxSessionBridge::disabled();
+
         let client = run_native_rdp_active_session(
             ironrdp_tokio::TokioFramed::new(Box::new(client)),
             connection(),
             &mut epoch,
             &mut input_rx,
             &output_tx,
-            &bridge,
             &display,
         );
         let (first, result) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -622,7 +649,6 @@ mod tests {
                     &mut epoch,
                     &mut input_rx,
                     &output_tx,
-                    &EgfxSessionBridge::disabled(),
                     &display,
                 ),
             )

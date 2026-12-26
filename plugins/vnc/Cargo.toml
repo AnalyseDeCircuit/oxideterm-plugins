@@ -2,7 +2,7 @@
 name = "oxideterm-vnc-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.2.6"
+version = "0.2.8"
 
 [dependencies]
 oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8", default-features = false }
@@ -20,11 +20,11 @@ getrandom = "0.3"
 flate2 = "1.1.9"
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
-ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "49b65c750564f229b04beb583315b11d2749f3a8" }
+ironrdp-cliprdr-format = { git = "https://github.com/Devolutions/IronRDP", rev = "148a65df2f089d6ee436b2519f02b5dbb81ea157" }
 native-tls = { version = "0.2", features = ["vendored"] }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
 oxideterm-atomic-file = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8" }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e85f5bf67fa21d912fefb54b582c86cf92d3117" }
 oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
 rsasl = { version = "2.3.1", default-features = false, features = ["config_builder", "plain", "provider", "scram-sha-1", "scram-sha-2", "std"] }
 sha2 = "0.10"

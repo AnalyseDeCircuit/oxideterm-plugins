@@ -166,7 +166,6 @@ pub(super) async fn connect_native_rdp(
 ) -> connector::ConnectorResult<(
     ConnectionResult,
     UpgradedRdpFramed,
-    EgfxSessionBridge,
     Arc<Mutex<RdpDisplayState>>,
 )> {
     let mut deferred_inputs = VecDeque::new();
@@ -192,11 +191,10 @@ pub(super) async fn connect_native_rdp(
         .map_err(|error| connector::custom_err!("get socket local address", error))?;
     let mut framed = ironrdp_tokio::TokioFramed::new(socket);
     let mut connector = connector::ClientConnector::new(config.connector.clone(), client_addr);
-    let (egfx_bridge, display) = attach_client_virtual_channels(
+    let display = attach_client_virtual_channels(
         &mut connector,
         input_tx.clone(),
         output_tx.clone(),
-        config.graphics_epoch,
         config.session_options.clone(),
         config.monitor_layout.clone(),
         config.shared_folder.as_deref(),
@@ -279,7 +277,7 @@ pub(super) async fn connect_native_rdp(
     }
     log_rdp_negotiated_graphics(&config.connector, &connection_result);
 
-    Ok((connection_result, upgraded_framed, egfx_bridge, display))
+    Ok((connection_result, upgraded_framed, display))
 }
 
 fn defer_or_cancel_preconnection_input(
@@ -393,13 +391,12 @@ pub(super) fn attach_client_virtual_channels(
     connector: &mut connector::ClientConnector,
     input_tx: tokio_mpsc::UnboundedSender<RdpInputEvent>,
     output_tx: ClientRdpOutputSender,
-    graphics_epoch: u64,
     session_options: RemoteDesktopSessionOptions,
     monitor_layout: RemoteDesktopMonitorLayout,
     shared_folder: Option<&std::path::Path>,
     shared_folder_writable: bool,
     audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
-) -> connector::ConnectorResult<(EgfxSessionBridge, Arc<Mutex<RdpDisplayState>>)> {
+) -> connector::ConnectorResult<Arc<Mutex<RdpDisplayState>>> {
     let display = Arc::new(Mutex::new(
         RdpDisplayState::new(
             RemoteDesktopSize {
@@ -420,14 +417,9 @@ pub(super) fn attach_client_virtual_channels(
                 .map_err(|_| ironrdp::pdu::pdu_other_err!("DisplayControl", "state unavailable"))?
                 .capabilities(caps)
         }));
-    let egfx_bridge = if session_options.rdp.disable_graphics_pipeline {
-        // DisplayControl remains attached while EGFX is omitted for bitmap fallback.
-        EgfxSessionBridge::disabled()
-    } else {
-        let (graphics_pipeline, bridge) = new_egfx_channel(output_tx.clone(), graphics_epoch);
-        dynamic_channels = dynamic_channels.with_dynamic_channel(graphics_pipeline);
-        bridge
-    };
+    if !session_options.rdp.disable_graphics_pipeline {
+        dynamic_channels = dynamic_channels.with_dynamic_channel(new_egfx_channel());
+    }
     if session_options.audio.capture {
         dynamic_channels =
             dynamic_channels.with_dynamic_channel(AudioInputClient::new(input_tx.clone()));
@@ -462,8 +454,7 @@ pub(super) fn attach_client_virtual_channels(
         )));
     }
 
-    // The bridge is session-owned and is dropped after the active RDP loop exits.
-    Ok((egfx_bridge, display))
+    Ok(display)
 }
 
 #[cfg(test)]
@@ -521,7 +512,6 @@ mod monitor_layout_tests {
                 &mut connector,
                 input_tx,
                 output_tx,
-                config.graphics_epoch,
                 config.session_options.clone(),
                 config.monitor_layout.clone(),
                 None,
@@ -651,14 +641,10 @@ fn publish_rdp_resize_capability(
 fn begin_rdp_frame_transition(
     output_tx: &ClientRdpOutputSender,
     frame_state: &mut ClientRdpFrameState,
-    egfx_bridge: &EgfxSessionBridge,
 ) -> SessionResult<u64> {
     let Some(graphics_epoch) = frame_state.begin_reactivation() else {
         return Ok(frame_state.graphics_epoch);
     };
-    egfx_bridge
-        .begin_frame_transition(graphics_epoch)
-        .map_err(|error| session::custom_err!("begin EGFX frame transition", error))?;
     send_client_rdp_event(
         output_tx,
         RemoteDesktopHelperEvent::FrameStreamReset { graphics_epoch },
@@ -692,7 +678,6 @@ pub(super) async fn run_native_rdp_active_session(
     latest_graphics_epoch: &mut u64,
     input_rx: &mut tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
     output_tx: &ClientRdpOutputSender,
-    egfx_bridge: &EgfxSessionBridge,
     display: &Arc<Mutex<RdpDisplayState>>,
 ) -> SessionResult<ClientRdpControlFlow> {
     let (mut reader, mut writer) = split_tokio_framed(framed);
@@ -756,7 +741,6 @@ pub(super) async fn run_native_rdp_active_session(
                         }
                     })?;
                 let result = if let Some(activation) = reactivation.as_mut() {
-                    let was_negotiated = activation.negotiated;
                     let outputs = activation.process(&mut active_stage, &mut image, action, &payload)
                         .map_err(|mut error| {
                             if diagnostics::error_context(&error) == "decode error" {
@@ -764,11 +748,6 @@ pub(super) async fn run_native_rdp_active_session(
                             }
                             error
                         })?;
-                    if !was_negotiated && activation.negotiated {
-                        // Reset EGFX before any packets belonging to the new activation arrive.
-                        egfx_bridge.prepare_for_reactivation(frame_state.graphics_epoch)
-                            .map_err(|error| session::custom_err!("reset EGFX state after reactivation", error))?;
-                    }
                     Ok(outputs)
                 } else {
                     process_server_frame(&mut active_stage, &mut image, action, &payload, connection_result.io_channel_id)
@@ -793,7 +772,7 @@ pub(super) async fn run_native_rdp_active_session(
                 if reactivation.is_some() && matches!(input, RdpInputEvent::Close) {
                     break 'session GracefulDisconnectReason::UserInitiated;
                 }
-                if frame_state.awaiting_reactivation && matches!(input, RdpInputEvent::FastPath(_) | RdpInputEvent::PasteClipboard(_)) {
+                if frame_state.awaiting_reactivation && matches!(input, RdpInputEvent::Motion(_) | RdpInputEvent::FastPath(_) | RdpInputEvent::PasteClipboard(_)) {
                     // Preserve input order until the graphics/input handlers are active again.
                     // Close remains actionable even if the server stalls during negotiation.
                     deferred_inputs.push_back(input);
@@ -809,6 +788,10 @@ pub(super) async fn run_native_rdp_active_session(
                             .resize(u32::from(width), u32::from(height), scale_factor, physical_size)
                             .map_err(session::SessionError::encode)?;
                         if !frame_state.awaiting_reactivation { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
+                    }
+                    RdpInputEvent::Motion(pending) => {
+                        let events = pending.lock().map_err(|_| session::general_err!("RDP motion unavailable"))?.take().unwrap_or_default();
+                        active_stage.process_fastpath_input(&mut image, &events)?
                     }
                     RdpInputEvent::FastPath(events) => {
                         active_stage.process_fastpath_input(&mut image, &events)?
@@ -864,17 +847,7 @@ pub(super) async fn run_native_rdp_active_session(
                         Vec::new()
                     }
                     RdpInputEvent::RequestFrame => {
-                        if !egfx_bridge
-                            .request_base_frame()
-                            .map_err(|error| session::custom_err!("request EGFX base frame", error))?
-                        {
-                            send_client_rdp_base_frame(
-                                output_tx,
-                                &image,
-                                &mut frame_state,
-                                false,
-                            )?;
-                        }
+                        send_client_rdp_base_frame(output_tx, &image, &mut frame_state, false)?;
                         Vec::new()
                     }
                     RdpInputEvent::Close => active_stage.graceful_shutdown()?,
@@ -908,6 +881,8 @@ pub(super) async fn run_native_rdp_active_session(
             reactivation = None;
         }
 
+        let damage = active_stage.take_damage_regions();
+        let mut regions = (!damage.is_empty()).then_some(damage);
         for output in outputs {
             match output {
                 ActiveStageOutput::ResponseFrame(frame) => writer
@@ -915,7 +890,27 @@ pub(super) async fn run_native_rdp_active_session(
                     .await
                     .map_err(|error| session::custom_err!("write response", error))?,
                 ActiveStageOutput::GraphicsUpdate(region) => {
-                    send_client_rdp_graphics_update(output_tx, &image, region, &mut frame_state)?;
+                    if let Some(damage) = regions.take() {
+                        for rect in damage {
+                            let base = frame_state.graphics_sync.needs_base();
+                            send_client_rdp_graphics_update(
+                                output_tx,
+                                &image,
+                                rect,
+                                &mut frame_state,
+                            )?;
+                            if base {
+                                break;
+                            }
+                        }
+                    } else {
+                        send_client_rdp_graphics_update(
+                            output_tx,
+                            &image,
+                            region,
+                            &mut frame_state,
+                        )?;
+                    }
                 }
                 ActiveStageOutput::PointerPosition { x, y } => {
                     send_client_rdp_event(
@@ -960,8 +955,7 @@ pub(super) async fn run_native_rdp_active_session(
                         // Retire that generation too, including any early EGFX output.
                         frame_state.finish_reactivation();
                     }
-                    let graphics_epoch =
-                        begin_rdp_frame_transition(output_tx, &mut frame_state, egfx_bridge)?;
+                    let graphics_epoch = begin_rdp_frame_transition(output_tx, &mut frame_state)?;
                     *latest_graphics_epoch = graphics_epoch;
                     reactivation = Some(RdpReactivation::new(
                         activation_factory.create(),
@@ -971,6 +965,10 @@ pub(super) async fn run_native_rdp_active_session(
                 }
                 ActiveStageOutput::Terminate(reason) => break 'session reason,
                 ActiveStageOutput::MultitransportRequest(_)
+                | ActiveStageOutput::KeyboardIndicators(_)
+                | ActiveStageOutput::KeyboardImeStatus(_)
+                | ActiveStageOutput::PlaySound(_)
+                | ActiveStageOutput::ServerStatus(_)
                 | ActiveStageOutput::AutoDetect(_)
                 | ActiveStageOutput::SaveSessionInfo { .. }
                 | ActiveStageOutput::MonitorLayout(_)

@@ -22,13 +22,14 @@ pub(super) fn run_client_rdp_loop(
     let mut input_database = RdpInputDatabase::new();
     let mut keyboard_mapper = RdpKeyboardInputMapper::default();
     let waker = request_rx.waker();
+    let mut motion = PendingMotion::default();
+    let mut coalesced_requests = Vec::new();
     loop {
         // Clear the wake flag before draining channels so any request, output,
         // or disconnect published during this turn is guaranteed to wake wait().
         waker.clear();
         let mut handled_requests = false;
         let mut reconnect_requested = false;
-        let mut coalesced_requests = Vec::new();
         let mut request_coalescer = ClientRdpRequestCoalescer::default();
         // Bound request draining so display output still advances during input bursts.
         for _ in 0..RDP_CLIENT_REQUEST_DRAIN_LIMIT {
@@ -50,7 +51,31 @@ pub(super) fn run_client_rdp_loop(
             }
             return Ok(ClientRdpSessionExit::ReconnectRequested);
         }
-        for request in coalesced_requests {
+        for request in coalesced_requests.drain(..) {
+            if let RemoteDesktopHelperRequest::MouseMove { x, y } = request
+                && !read_only
+            {
+                let events = input_database.apply([RdpInputOperation::MouseMove(MousePosition {
+                    x: clamp_u32_to_u16(x),
+                    y: clamp_u32_to_u16(y),
+                })]);
+                if !events.is_empty()
+                    && motion
+                        .lock()
+                        .map_err(|_| "RDP motion unavailable")?
+                        .replace(events)
+                        .is_none()
+                {
+                    input_tx
+                        .send(RdpInputEvent::Motion(motion.clone()))
+                        .map_err(|_| "RDP input channel is closed")?;
+                }
+                continue;
+            }
+            // Freeze an outstanding position before enqueuing a button or key edge.
+            if Arc::strong_count(&motion) > 1 {
+                motion = PendingMotion::default();
+            }
             remember_rdp_reconnect_state(&request, config);
             forward_client_rdp_request(
                 input_tx,

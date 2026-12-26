@@ -49,16 +49,6 @@ pub(super) fn forward_client_rdp_request(
                 })
                 .map_err(|_| "RDP input channel is closed.".to_string())?;
         }
-        RemoteDesktopHelperRequest::MouseMove { x, y } if !read_only => {
-            send_client_rdp_input_operations(
-                input_tx,
-                input_database,
-                [RdpInputOperation::MouseMove(MousePosition {
-                    x: clamp_u32_to_u16(x),
-                    y: clamp_u32_to_u16(y),
-                })],
-            )?;
-        }
         RemoteDesktopHelperRequest::MouseButton { button, state } if !read_only => {
             if let Some(button) = rdp_mouse_button(button) {
                 let operation = match state {

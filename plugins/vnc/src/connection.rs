@@ -271,6 +271,28 @@ impl VncConnection {
         )
     }
 
+    pub(super) fn send_motion(
+        &self,
+        pending: &PendingMotion,
+        x: u16,
+        y: u16,
+        buttons: u16,
+    ) -> Result<(), String> {
+        let extended = self.session_state.extended_mouse_button_support()
+            == NegotiatedCapabilityStatus::Supported;
+        let already_queued = pending
+            .lock()
+            .map_err(|_| "VNC motion lock poisoned")?
+            .replace((x, y, buttons, extended))
+            .is_some();
+        if !already_queued {
+            self.writer
+                .send(VncIoCommand::Motion(pending.clone()))
+                .map_err(|_| "VNC I/O owner is unavailable")?;
+        }
+        Ok(())
+    }
+
     pub(super) fn send_pointer(&self, x: u16, y: u16, buttons: u16) -> Result<(), String> {
         let message = vnc_pointer_event_message(
             x,
@@ -279,7 +301,7 @@ impl VncConnection {
             self.session_state.extended_mouse_button_support()
                 == NegotiatedCapabilityStatus::Supported,
         );
-        write_vnc_message(&self.writer, &message)
+        write_vnc_owned_message_blocking(&self.writer, message)
     }
 
     pub(super) fn send_key(&self, keysym: u32, down: bool) -> Result<(), String> {
@@ -702,8 +724,18 @@ fn run_vnc_io_owner(
             }
             continue;
         }
-        let event = match read_vnc_event_after_type(&mut transport, &mut decode_state, message_type)
-        {
+        let decoded = if message_type == 0 {
+            read_framebuffer_update_with(&mut transport, &mut decode_state, |stream| {
+                if canceled.load(Ordering::Acquire) || drain_vnc_io_commands(stream, &io_rx)? {
+                    canceled.store(true, Ordering::Release);
+                    return Err("VNC owner stopped".into());
+                }
+                Ok(())
+            })
+        } else {
+            read_vnc_event_after_type(&mut transport, &mut decode_state, message_type)
+        };
+        let event = match decoded {
             Ok(event) => event,
             Err(error) => {
                 publish_vnc_disconnect(
@@ -719,6 +751,24 @@ fn run_vnc_io_owner(
         };
         transport.set_phase_timeout(None);
 
+        if matches!(event, VncServerEvent::QemuAudio(_)) {
+            if let Err(error) = handle_qemu_audio_event(&event, &audio, &writer) {
+                publish_vnc_disconnect(
+                    &event_writer,
+                    diagnostics,
+                    &canceled,
+                    generation,
+                    &active_generation,
+                    error,
+                );
+                break;
+            }
+            if let VncServerEvent::QemuAudio(QemuAudioServerMessage::Data(bytes)) = event {
+                decode_state.audio_data = bytes;
+            }
+            counters.server_messages = counters.server_messages.saturating_add(1);
+            continue;
+        }
         if std::mem::take(&mut decode_state.file_transfer_advertised) {
             let discovery = vendor_files
                 .lock()
@@ -829,8 +879,77 @@ fn run_vnc_io_owner(
             }
         }
 
-        session_state.observe_input_extensions(&event);
-        if let Err(error) = flush_pending_vnc_lock_key_sync(&session_state, &writer) {
+        let summary = vnc_server_event_summary(&event);
+        if summary.input_or_audio {
+            let previous_input = session_state.input_extension_capabilities();
+            session_state.observe_input_extensions(&event);
+            if let Err(error) = flush_pending_vnc_lock_key_sync(&session_state, &writer) {
+                publish_vnc_disconnect(
+                    &event_writer,
+                    diagnostics,
+                    &canceled,
+                    generation,
+                    &active_generation,
+                    error,
+                );
+                break;
+            }
+            let qemu_audio_supported = match handle_qemu_audio_event(&event, &audio, &writer) {
+                Ok(supported) => supported,
+                Err(error) => {
+                    publish_vnc_disconnect(
+                        &event_writer,
+                        diagnostics,
+                        &canceled,
+                        generation,
+                        &active_generation,
+                        error,
+                    );
+                    break;
+                }
+            };
+            let input_capabilities = session_state.input_extension_capabilities();
+            if qemu_audio_supported
+                || previous_input.extended_key_events != input_capabilities.extended_key_events
+                || previous_input.extended_mouse_buttons
+                    != input_capabilities.extended_mouse_buttons
+                || previous_input.lock_key_sync != input_capabilities.lock_key_sync
+            {
+                match update_vnc_capabilities(&capabilities, |snapshot| {
+                    if qemu_audio_supported {
+                        snapshot.qemu_audio = NegotiatedCapabilityStatus::Supported;
+                    }
+                    snapshot.extended_key_events = input_capabilities.extended_key_events;
+                    snapshot.extended_mouse_buttons = input_capabilities.extended_mouse_buttons;
+                    snapshot.lock_key_sync = input_capabilities.lock_key_sync;
+                }) {
+                    Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
+                        let _ = send_event(&event_writer, event);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        publish_vnc_disconnect(
+                            &event_writer,
+                            diagnostics,
+                            &canceled,
+                            generation,
+                            &active_generation,
+                            error,
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+        if summary.desktop_size
+            && let Err(error) = handle_vnc_desktop_size_event(
+                &event,
+                &desktop_resize,
+                &capabilities,
+                &writer,
+                &event_writer,
+            )
+        {
             publish_vnc_disconnect(
                 &event_writer,
                 diagnostics,
@@ -841,77 +960,23 @@ fn run_vnc_io_owner(
             );
             break;
         }
-        let qemu_audio_supported = match handle_qemu_audio_event(&event, &audio, &writer) {
-            Ok(supported) => supported,
-            Err(error) => {
-                publish_vnc_disconnect(
-                    &event_writer,
-                    diagnostics,
-                    &canceled,
-                    generation,
-                    &active_generation,
-                    error,
-                );
-                break;
-            }
-        };
-        let input_capabilities = session_state.input_extension_capabilities();
-        match update_vnc_capabilities(&capabilities, |snapshot| {
-            if qemu_audio_supported {
-                snapshot.qemu_audio = NegotiatedCapabilityStatus::Supported;
-            }
-            snapshot.extended_key_events = input_capabilities.extended_key_events;
-            snapshot.extended_mouse_buttons = input_capabilities.extended_mouse_buttons;
-            snapshot.lock_key_sync = input_capabilities.lock_key_sync;
-        }) {
-            Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
-                let _ = send_event(&event_writer, event);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                publish_vnc_disconnect(
-                    &event_writer,
-                    diagnostics,
-                    &canceled,
-                    generation,
-                    &active_generation,
-                    error,
-                );
-                break;
-            }
-        }
-        if let Err(error) = handle_vnc_desktop_size_event(
-            &event,
-            &desktop_resize,
-            &capabilities,
-            &writer,
-            &event_writer,
-        ) {
-            publish_vnc_disconnect(
-                &event_writer,
-                diagnostics,
-                &canceled,
-                generation,
-                &active_generation,
-                error,
-            );
-            break;
-        }
-        match observe_vnc_performance_capabilities(&event, &capabilities) {
-            Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
-                let _ = send_event(&event_writer, event);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                publish_vnc_disconnect(
-                    &event_writer,
-                    diagnostics,
-                    &canceled,
-                    generation,
-                    &active_generation,
-                    error,
-                );
-                break;
+        if summary.performance {
+            match observe_vnc_performance_capabilities(&event, &capabilities) {
+                Ok(Some(event)) if active_generation.load(Ordering::Acquire) == generation => {
+                    let _ = send_event(&event_writer, event);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    publish_vnc_disconnect(
+                        &event_writer,
+                        diagnostics,
+                        &canceled,
+                        generation,
+                        &active_generation,
+                        error,
+                    );
+                    break;
+                }
             }
         }
         let mut performance_control_error = None;
@@ -980,7 +1045,6 @@ fn run_vnc_io_owner(
                 break;
             }
         }
-        let summary = vnc_server_event_summary(&event);
         counters.server_messages = counters.server_messages.saturating_add(1);
         counters.helper_side_events = counters
             .helper_side_events
@@ -988,12 +1052,16 @@ fn run_vnc_io_owner(
         counters.dirty_rects = counters.dirty_rects.saturating_add(summary.dirty_rects);
         counters.dirty_pixels = counters.dirty_pixels.saturating_add(summary.dirty_pixels);
 
-        if active_generation.load(Ordering::Acquire) == generation {
+        if summary.host_events && active_generation.load(Ordering::Acquire) == generation {
             for helper_event in vnc_helper_events(&event) {
                 let _ = send_event(&event_writer, helper_event);
             }
         }
-        let framebuffer_change = match framebuffer.try_apply(event) {
+        let old_size = (framebuffer.width, framebuffer.height);
+        let framebuffer_change = match framebuffer.try_apply(
+            event,
+            !sent_initial_frame || session_state.force_next_base_frame.load(Ordering::Acquire),
+        ) {
             Ok(change) => change,
             Err(error) => {
                 publish_vnc_disconnect(
@@ -1009,7 +1077,7 @@ fn run_vnc_io_owner(
         };
         if let Some(change) = framebuffer_change {
             session_state.store_size(framebuffer.width as u16, framebuffer.height as u16);
-            let framebuffer_resized = matches!(change, VncFramebufferChange::Full);
+            let framebuffer_resized = old_size != (framebuffer.width, framebuffer.height);
             let frame_event = vnc_frame_event_for_change(
                 &framebuffer,
                 change,
@@ -1018,7 +1086,9 @@ fn run_vnc_io_owner(
             );
             record_vnc_frame_diagnostics(&mut counters, diagnostics, &frame_event, summary);
             if active_generation.load(Ordering::Acquire) == generation {
-                let _ = send_event(&event_writer, frame_event);
+                if send_event(&event_writer, frame_event).is_err() {
+                    break;
+                }
             }
             if framebuffer_resized
                 && let Some(message) = performance_state.framebuffer_resized_message(
@@ -1039,7 +1109,7 @@ fn run_vnc_io_owner(
             }
         }
 
-        if !performance_state.continuous_updates_active() {
+        if matches!(message_type, 0 | 150) && !performance_state.continuous_updates_active() {
             let request = framebuffer_update_request_message(
                 true,
                 framebuffer.width as u16,
@@ -1118,6 +1188,18 @@ fn drain_vnc_io_commands(
 ) -> Result<bool, String> {
     loop {
         match io_rx.try_recv() {
+            Ok(VncIoCommand::Motion(pending)) => {
+                let motion = pending
+                    .lock()
+                    .map_err(|_| "VNC motion lock poisoned")?
+                    .take();
+                if let Some((x, y, buttons, extended)) = motion {
+                    let message = vnc_pointer_event_message(x, y, buttons, extended);
+                    transport
+                        .write_all(&message)
+                        .map_err(|err| format!("VNC pointer write failed: {err}"))?;
+                }
+            }
             Ok(VncIoCommand::Write(message)) => transport
                 .write_all(&message)
                 .map_err(|error| format!("VNC message write failed: {error}"))?,
@@ -1272,6 +1354,17 @@ mod io_owner_tests {
         let mut received = [0; 4];
         server.read_exact(&mut received).unwrap();
         assert_eq!(received, [4, 1, 2, 3]);
+        // A QEMU audio packet does not acknowledge an outstanding framebuffer
+        // request. Only the following empty framebuffer update may renew it.
+        server
+            .write_all(&[255, 1, 0, 2, 0, 0, 0, 4, 1, 2, 3, 4, 0, 0, 0, 0])
+            .unwrap();
+        let mut poll = [0; 10];
+        server.read_exact(&mut poll).unwrap();
+        assert_eq!(poll, [3, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
+        writer.send(VncIoCommand::Write(vec![4, 0, 1, 2])).unwrap();
+        server.read_exact(&mut received).unwrap();
+        assert_eq!(received, [4, 0, 1, 2]);
         writer.send(VncIoCommand::Shutdown).unwrap();
         owner.join().unwrap();
     }

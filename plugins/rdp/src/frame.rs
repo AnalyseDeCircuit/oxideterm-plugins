@@ -328,9 +328,8 @@ pub(crate) fn copy_image_rect(
     for row in 0..rect_height {
         let start = ((rect_y + row) * image_width + rect_x) * pixel_size;
         let end = start + rect_width * pixel_size;
-        bytes.extend_from_slice(&frame_bytes[start..end]);
+        append_opaque(&mut bytes, &frame_bytes[start..end]);
     }
-    set_frame_alpha_opaque(&mut bytes, format);
     bytes
 }
 
@@ -350,22 +349,19 @@ fn rect_pixels(rect: RemoteDesktopRect) -> u64 {
 }
 
 pub(crate) fn opaque_frame_bytes(bytes: &[u8], format: RemoteDesktopFrameFormat) -> Vec<u8> {
-    let mut bytes = bytes.to_vec();
-    set_frame_alpha_opaque(&mut bytes, format);
-    bytes
+    debug_assert_eq!(format.bytes_per_pixel(), 4);
+    let mut opaque = Vec::with_capacity(bytes.len());
+    append_opaque(&mut opaque, bytes);
+    opaque
 }
 
-fn set_frame_alpha_opaque(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
-    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
-    debug_assert_eq!(format.bytes_per_pixel(), 4);
-    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let word = u128::from_le_bytes(*chunk);
-        if (word & OPAQUE_ALPHA_U128_LE) != OPAQUE_ALPHA_U128_LE {
-            *chunk = (word | OPAQUE_ALPHA_U128_LE).to_le_bytes();
-        }
+fn append_opaque(output: &mut Vec<u8>, row: &[u8]) {
+    const ALPHA: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    let (blocks, tail) = row.as_chunks::<16>();
+    for block in blocks {
+        output.extend_from_slice(&(u128::from_le_bytes(*block) | ALPHA).to_le_bytes());
     }
-    for pixel in remainder.chunks_exact_mut(4) {
-        pixel[3] = 0xff;
+    for pixel in tail.chunks_exact(4) {
+        output.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
     }
 }

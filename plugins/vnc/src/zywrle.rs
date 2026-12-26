@@ -20,15 +20,17 @@ pub(super) fn synthesize(frame: &mut [u8], stride: u16, tile: RfbRect, levels: u
     let pixel = |x: usize, y: usize| {
         ((y + usize::from(tile.y)) * usize::from(stride) + x + usize::from(tile.x)) * 4
     };
-    let mut packed = Vec::with_capacity(width * height);
+    const TILE_PIXELS: usize =
+        super::VNC_ZRLE_TILE_SIZE as usize * super::VNC_ZRLE_TILE_SIZE as usize;
+    let mut packed = [[0u8; 3]; TILE_PIXELS];
     for y in 0..height {
         for x in 0..width {
             let i = pixel(x, y);
-            packed.push([frame[i], frame[i + 1], frame[i + 2]]);
+            packed[y * width + x] = [frame[i], frame[i + 1], frame[i + 2]];
         }
     }
-    let mut source = packed.into_iter();
-    let mut bands = vec![[0i8; 3]; w * h];
+    let mut source = packed[..width * height].iter().copied();
+    let mut bands = [[0i8; 3]; TILE_PIXELS];
     for level in 0..levels {
         let half = 1usize << level;
         let step = 2 * half;

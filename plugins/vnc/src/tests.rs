@@ -155,6 +155,34 @@ fn framebuffer_keeps_sparse_batch_regions_separate() {
 }
 
 #[test]
+fn framebuffer_batch_keeps_the_last_paint_at_intersections() {
+    let mut fb = VncFramebuffer::new(8, 8);
+    let bar = RfbRect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 1,
+    };
+    let side = RfbRect {
+        x: 1,
+        y: 0,
+        width: 1,
+        height: 2,
+    };
+    let Some(VncFramebufferChange::Updates(updates)) = fb.apply(VncServerEvent::Batch(vec![
+        VncServerEvent::RawImage(bar, [1, 0, 0, 255].repeat(2)),
+        VncServerEvent::RawImage(side, [2, 0, 0, 255].repeat(2)),
+        VncServerEvent::RawImage(bar, [3, 0, 0, 255].repeat(2)),
+    ])) else {
+        panic!("expected partial updates")
+    };
+    let mut target = vec![0; 8 * 8 * 4];
+    apply_frame_updates(&mut target, 8, &updates);
+    assert_eq!(&target[4..8], &[3, 0, 0, 255]);
+    assert_eq!(&target[36..40], &[2, 0, 0, 255]);
+}
+
+#[test]
 fn framebuffer_bounds_large_sparse_batches_without_losing_pixels() {
     let mut framebuffer = VncFramebuffer::new(64, 4);
     let events = (0..=VNC_MAX_FRAME_UPDATE_REGIONS)

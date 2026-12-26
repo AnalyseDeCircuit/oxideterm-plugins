@@ -91,6 +91,7 @@ mod devices;
 mod diagnostics;
 mod display;
 mod egfx;
+#[path = "../../../shared/desktop_writer.rs"]
 mod event_writer;
 mod frame;
 mod input;
@@ -360,7 +361,7 @@ impl Drop for RdpWakeOnDrop {
 }
 
 struct RdpRequestSender {
-    tx: mpsc::Sender<RemoteDesktopHelperRequest>,
+    tx: mpsc::SyncSender<RemoteDesktopHelperRequest>,
     // Declared last so `tx` disconnects before the session loop is woken.
     wake_on_drop: RdpWakeOnDrop,
 }
@@ -392,7 +393,7 @@ impl RdpRequestReceiver {
 }
 
 fn rdp_request_channel() -> (RdpRequestSender, RdpRequestReceiver) {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(RDP_CLIENT_REQUEST_DRAIN_LIMIT);
     let waker = Arc::new(RdpLoopWaker::default());
     (
         RdpRequestSender {
@@ -416,8 +417,21 @@ struct ClientRdpOutputReceiver {
     graphics_rx: ClientRdpGraphicsReceiver,
 }
 
+#[derive(Default)]
+struct GraphicsBacklog {
+    events: VecDeque<ClientRdpOutput>,
+    bytes: usize,
+}
+
+fn queued_pixels(output: &ClientRdpOutput) -> usize {
+    match output {
+        ClientRdpOutput::Event(event) => event_writer::pixels(event),
+        _ => 0,
+    }
+}
+
 struct ClientRdpGraphicsQueue {
-    queue: Mutex<VecDeque<ClientRdpOutput>>,
+    queue: Mutex<GraphicsBacklog>,
     capacity: usize,
     receiver_alive: AtomicBool,
     waker: Arc<RdpLoopWaker>,
@@ -469,7 +483,7 @@ impl ClientRdpGraphicsSender {
         let Ok(queue) = self.inner.queue.lock() else {
             return Err(mpsc::TrySendError::Disconnected(()));
         };
-        if queue.len() >= self.inner.capacity {
+        if queue.events.len() >= self.inner.capacity || queue.bytes >= event_writer::PIXEL_BUDGET {
             return Err(mpsc::TrySendError::Full(()));
         }
         Ok(())
@@ -485,16 +499,23 @@ impl ClientRdpGraphicsSender {
         if client_rdp_output_is_base_frame(&output) {
             // A base frame supersedes every older dirty event because it
             // re-establishes the full UI backing buffer.
-            queue.clear();
-            queue.push_back(output);
+            let old = std::mem::take(&mut queue.events);
+            queue.bytes = queued_pixels(&output);
+            queue.events.push_back(output);
             drop(queue);
+            drop(old);
             self.inner.waker.wake();
             return Ok(());
         }
-        if queue.len() >= self.inner.capacity {
+        let bytes = queued_pixels(&output);
+        if queue.events.len() >= self.inner.capacity
+            || (!queue.events.is_empty()
+                && queue.bytes.saturating_add(bytes) > event_writer::PIXEL_BUDGET)
+        {
             return Err(mpsc::TrySendError::Full(()));
         }
-        queue.push_back(output);
+        queue.bytes += bytes;
+        queue.events.push_back(output);
         drop(queue);
         self.inner.waker.wake();
         Ok(())
@@ -506,7 +527,8 @@ impl ClientRdpGraphicsReceiver {
         let Ok(mut queue) = self.inner.queue.lock() else {
             return Err(mpsc::TryRecvError::Disconnected);
         };
-        if let Some(output) = queue.pop_front() {
+        if let Some(output) = queue.events.pop_front() {
+            queue.bytes -= queued_pixels(&output);
             return Ok(output);
         }
         if Arc::strong_count(&self.inner) == 1 {
@@ -528,7 +550,7 @@ fn client_rdp_output_channel_with_waker(
 ) -> (ClientRdpOutputSender, ClientRdpOutputReceiver) {
     let (control_tx, control_rx) = mpsc::channel();
     let graphics = Arc::new(ClientRdpGraphicsQueue {
-        queue: Mutex::new(VecDeque::new()),
+        queue: Mutex::new(GraphicsBacklog::default()),
         capacity,
         receiver_alive: AtomicBool::new(true),
         waker: waker.clone(),
@@ -658,6 +680,8 @@ impl ClientRdpDestination {
         self.port
     }
 }
+type PendingMotion = Arc<Mutex<Option<SmallVec<[FastPathInputEvent; 2]>>>>;
+
 #[derive(Debug)]
 enum RdpInputEvent {
     Authenticate {
@@ -673,6 +697,7 @@ enum RdpInputEvent {
         scale_factor: u32,
         physical_size: Option<(u32, u32)>,
     },
+    Motion(PendingMotion),
     FastPath(SmallVec<[FastPathInputEvent; 2]>),
     Clipboard(ClipboardMessage),
     SetClipboardText {

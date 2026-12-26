@@ -58,17 +58,26 @@ pub(super) fn observe_vnc_performance_capabilities(
 ) -> Result<Option<RemoteDesktopHelperEvent>, String> {
     let mut observed = VncObservedCapabilities::default();
     collect_vnc_performance_capabilities(event, &mut observed);
-    update_vnc_capabilities(capabilities, |snapshot| {
-        promote_supported(&mut snapshot.tight, observed.tight);
-        promote_supported(&mut snapshot.jpeg, observed.jpeg);
-        promote_supported(&mut snapshot.h264, observed.h264);
-        promote_supported(&mut snapshot.last_rect, observed.last_rect);
-        promote_supported(&mut snapshot.fence, observed.fence);
-        promote_supported(
-            &mut snapshot.continuous_updates,
-            observed.continuous_updates,
-        );
-    })
+    if observed == VncObservedCapabilities::default() {
+        return Ok(None);
+    }
+    let mut snapshot = capabilities
+        .lock()
+        .map_err(|_| "VNC capability state lock is poisoned.")?;
+    let mut changed = promote_supported(&mut snapshot.tight, observed.tight);
+    changed |= promote_supported(&mut snapshot.jpeg, observed.jpeg);
+    changed |= promote_supported(&mut snapshot.h264, observed.h264);
+    changed |= promote_supported(&mut snapshot.last_rect, observed.last_rect);
+    changed |= promote_supported(&mut snapshot.fence, observed.fence);
+    changed |= promote_supported(
+        &mut snapshot.continuous_updates,
+        observed.continuous_updates,
+    );
+    Ok(
+        changed.then(|| RemoteDesktopHelperEvent::CapabilitiesNegotiated {
+            capabilities: snapshot.clone(),
+        }),
+    )
 }
 
 fn collect_vnc_performance_capabilities(
@@ -93,10 +102,12 @@ fn collect_vnc_performance_capabilities(
     }
 }
 
-fn promote_supported(status: &mut NegotiatedCapabilityStatus, observed: bool) {
+fn promote_supported(status: &mut NegotiatedCapabilityStatus, observed: bool) -> bool {
     if observed && *status == NegotiatedCapabilityStatus::Unknown {
         *status = NegotiatedCapabilityStatus::Supported;
+        return true;
     }
+    false
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -106,6 +117,10 @@ pub(super) struct VncTightRectangle {
 }
 
 pub(super) struct VncTightState {
+    compressed: Vec<u8>,
+    filtered: Vec<u8>,
+    previous: Vec<[u8; 3]>,
+    current: Vec<[u8; 3]>,
     streams: [Decompress; VNC_TIGHT_STREAM_COUNT],
 }
 
@@ -114,6 +129,10 @@ impl Default for VncTightState {
         Self {
             // Tight keeps four independent zlib streams for the entire RFB
             // connection. Rectangle reset bits are the only reset boundary.
+            compressed: Vec::new(),
+            filtered: Vec::new(),
+            previous: Vec::new(),
+            current: Vec::new(),
             streams: std::array::from_fn(|_| Decompress::new(true)),
         }
     }
@@ -242,23 +261,34 @@ fn read_tight_basic(
         other => return Err(format!("Unsupported VNC Tight filter {other}.")),
     };
 
-    let filtered = if filtered_len < VNC_TIGHT_MIN_TO_COMPRESS {
-        read_exact_vec(reader, filtered_len)
-            .map_err(|error| format!("VNC Tight uncompressed data read failed: {error}"))?
+    if filtered_len < VNC_TIGHT_MIN_TO_COMPRESS {
+        state.filtered.resize(filtered_len, 0);
+        reader
+            .read_exact(&mut state.filtered)
+            .map_err(|error| format!("VNC Tight uncompressed data read failed: {error}"))?;
     } else {
         let compressed_len = read_tight_compact_length(reader)?;
         if compressed_len == 0 || compressed_len > MAX_VNC_FRAME_BYTES {
             return Err("VNC Tight compressed payload length is invalid.".to_string());
         }
-        let compressed = read_exact_vec(reader, compressed_len)
+        state.compressed.resize(compressed_len, 0);
+        reader
+            .read_exact(&mut state.compressed)
             .map_err(|error| format!("VNC Tight compressed data read failed: {error}"))?;
-        inflate_tight_segment(&mut state.streams[stream_index], &compressed, filtered_len)?
-    };
-
+        inflate_tight_segment(
+            &mut state.streams[stream_index],
+            &state.compressed,
+            filtered_len,
+            &mut state.filtered,
+        )?;
+    }
+    let filtered = state.filtered.as_slice();
     let bgra = match filter {
-        VNC_TIGHT_FILTER_COPY => tight_copy_to_bgra(rect, &filtered)?,
-        VNC_TIGHT_FILTER_PALETTE => tight_palette_to_bgra(rect, &palette, &filtered)?,
-        VNC_TIGHT_FILTER_GRADIENT => tight_gradient_to_bgra(rect, &filtered)?,
+        VNC_TIGHT_FILTER_COPY => tight_copy_to_bgra(rect, filtered)?,
+        VNC_TIGHT_FILTER_PALETTE => tight_palette_to_bgra(rect, &palette, filtered)?,
+        VNC_TIGHT_FILTER_GRADIENT => {
+            tight_gradient_to_bgra(rect, filtered, &mut state.previous, &mut state.current)?
+        }
         _ => unreachable!("validated Tight filter"),
     };
     Ok(VncTightRectangle {
@@ -295,7 +325,8 @@ fn inflate_tight_segment(
     stream: &mut Decompress,
     compressed: &[u8],
     expected_len: usize,
-) -> Result<Vec<u8>, String> {
+    output: &mut Vec<u8>,
+) -> Result<(), String> {
     if expected_len > MAX_VNC_FRAME_BYTES {
         return Err("VNC Tight output exceeds the helper frame limit.".to_string());
     }
@@ -304,7 +335,7 @@ fn inflate_tight_segment(
         .ok_or_else(|| "VNC Tight zlib output length overflowed.".to_string())?;
     // Keep one spare byte so zlib can consume a trailing sync-flush marker
     // even when the expected image bytes exactly fill the output.
-    let mut output = vec![0; output_capacity];
+    output.resize(output_capacity, 0);
     let mut input_offset = 0;
     let mut output_offset = 0;
 
@@ -344,7 +375,7 @@ fn inflate_tight_segment(
         return Err("VNC Tight zlib output length is invalid.".to_string());
     }
     output.truncate(expected_len);
-    Ok(output)
+    Ok(())
 }
 
 fn tight_rgb_byte_len(rect: RfbRect) -> Result<usize, String> {
@@ -418,13 +449,19 @@ fn tight_palette_to_bgra(rect: RfbRect, palette: &[u8], indexes: &[u8]) -> Resul
     Ok(bgra)
 }
 
-fn tight_gradient_to_bgra(rect: RfbRect, differences: &[u8]) -> Result<Vec<u8>, String> {
+fn tight_gradient_to_bgra(
+    rect: RfbRect,
+    differences: &[u8],
+    previous_row: &mut Vec<[u8; 3]>,
+    current_row: &mut Vec<[u8; 3]>,
+) -> Result<Vec<u8>, String> {
     if differences.len() != tight_rgb_byte_len(rect)? {
         return Err("VNC Tight gradient-filter output length is invalid.".to_string());
     }
     let width = usize::from(rect.width);
-    let mut previous_row = vec![[0u8; 3]; width];
-    let mut current_row = vec![[0u8; 3]; width];
+    previous_row.resize(width, [0; 3]);
+    previous_row.fill([0; 3]);
+    current_row.resize(width, [0; 3]);
     let mut bgra = vec![0; rect_byte_len(rect)?];
 
     for y in 0..usize::from(rect.height) {
@@ -452,7 +489,7 @@ fn tight_gradient_to_bgra(rect: RfbRect, differences: &[u8]) -> Result<Vec<u8>, 
             bgra[target + 2] = current_row[x][0];
             bgra[target + 3] = u8::MAX;
         }
-        std::mem::swap(&mut previous_row, &mut current_row);
+        std::mem::swap(previous_row, current_row);
         current_row.fill([0; 3]);
     }
     Ok(bgra)
