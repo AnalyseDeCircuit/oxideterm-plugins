@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.2.8",
+    "engines": {
+      "oxideterm": ">=2.4.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-aarch64-apple-darwin.zip",
+        "checksum": "sha256:81e68c084a2d42d65ec8f1a545ef02c936c5e02afb9694e4c7f4f298c414983d",
+        "size": 2296621
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-x86_64-apple-darwin.zip",
+        "checksum": "sha256:f9d9ae0d330234f84f02a032e8961432a6f98ac566b20d20864b7399a00d5998",
+        "size": 2402583
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:970fa9a8be6fe7ac9c5800f15a204dcb4c4739ebf7353156d9cc6ff51aca2b24",
+        "size": 4809701
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:d1a820a247330ec795cb8f481b801a57d153b13bcd073a701aee0356df9e578d",
+        "size": 5182297
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:bf64107e659e51b3a5989ff9ddb52ddfc18530f95e3653629974b8abd74e34a7",
+        "size": 4453635
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:78ee1d93a47fc70befbaf20b52bd33d190f5c36a28bfebe52f18a870b47a5bfb",
+        "size": 4563805
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:e87d148125120b4141a2495bde702c30ebade55be82cc7c0e4d830c1c97caa41",
+        "size": 2157460
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/vnc-v0.2.8/vnc-0.2.8-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:0546bee145cb63fb2dda8aab33462c6332d9cc5008fd02003a4de3b3d3e1b5af",
+        "size": 2027283
+      }
+    ]
+  },
+  "publishedAt": "2026-12-26T05:51:36Z"
+}
