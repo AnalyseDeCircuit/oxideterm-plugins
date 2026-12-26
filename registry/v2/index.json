@@ -874,7 +874,7 @@
     {
       "id": "com.oxideterm.terminal.mosh",
       "listedAt": "2026-10-06T09:04:54.000Z",
-      "latestReleaseAt": "2026-12-26T09:40:43Z",
+      "latestReleaseAt": "2026-12-26T16:09:13Z",
       "name": "Mosh",
       "description": "Mosh roaming connections with OxideTerm's native terminal and local input prediction.",
       "author": "OxideTerm",
@@ -884,15 +884,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-26T09:40:43Z",
-      "version": "0.1.2",
+      "updatedAt": "2026-12-26T16:09:13Z",
+      "version": "0.1.3",
       "engines": {
         "oxideterm": ">=2.2.2"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.terminal.mosh/4e6560523d4f6f12907e477e5580dc5788734e84465b9e7277f8de56970f4644.json",
-        "checksum": "sha256:4e6560523d4f6f12907e477e5580dc5788734e84465b9e7277f8de56970f4644",
-        "size": 10508
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.terminal.mosh/836fcafdf5e9248226532d0249d4723243f39f64b025364b3ce5252376e90628.json",
+        "checksum": "sha256:836fcafdf5e9248226532d0249d4723243f39f64b025364b3ce5252376e90628",
+        "size": 13371
       }
     },
     {

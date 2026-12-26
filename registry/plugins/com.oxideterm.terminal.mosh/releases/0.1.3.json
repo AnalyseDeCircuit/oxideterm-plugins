@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.3",
+    "engines": {
+      "oxideterm": ">=2.2.2"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-aarch64-apple-darwin.zip",
+        "checksum": "sha256:d7c96f931276677b6e90691ecb4d62178d160a634d40a63405fd9a68299990ba",
+        "size": 740988
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-x86_64-apple-darwin.zip",
+        "checksum": "sha256:6bbe5e7bd555f59dd4baba08bbf47f733c9945400b9fe94cb99bc054340e8069",
+        "size": 778434
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:ba20daeefc59b16985b2863bc43030a635904536fb73ece8596628e0bedf90ee",
+        "size": 853743
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:7d2d29f1efcdb80e6918cb8672c73e58216327636b7503c42b84b9d75463adbb",
+        "size": 798324
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:dadad9a09be11d32dc41567888e7526e112ef37d2fbb026f45d187f3c826c74d",
+        "size": 785407
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:af99534c67d095a0f05e03c92e52430e90119824b4440d3210d3a88ea6699fe0",
+        "size": 839316
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:0b73600e555e15cd8c4d5c9ddeec6d53c450d9c05180f9f0c0bf2932e9258232",
+        "size": 639366
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mosh-v0.1.3/mosh-0.1.3-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:8c546aa394b56c998a10caf0ef1950a6d7acb75c5547a39625cadd383ddd8311",
+        "size": 599012
+      }
+    ]
+  },
+  "publishedAt": "2026-12-26T16:09:13Z"
+}
