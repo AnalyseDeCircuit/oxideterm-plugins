@@ -15,6 +15,6 @@ node scripts/verify-mosh.mjs
 
 Builds pin the Fernomade engine commit and Cargo.lock. `src/wire.rs` carries pipe protocol version 1 and matches the host's `oxideterm-mosh/src/wire.rs`. Change both endpoints and advance the protocol version when changing this contract.
 
-`.github/workflows/remote-desktop.yml` builds six native platforms and verifies the executable from each archive, binary input/output, prediction acknowledgement, resize and shutdown. The host's `oxideterm-mosh/tests/plugin_process.rs` tests real UDP through a local `mosh-server`.
+`.github/workflows/remote-desktop.yml` verifies binary input/output, prediction acknowledgements, resize and shutdown using the packaged executable on x64 and ARM64 macOS, Linux and Windows. It also checks the ELF architecture of cross-compiled Linux LoongArch64 and RISC-V 64 packages. The host's `oxideterm-mosh/tests/plugin_process.rs` tests real UDP through a local `mosh-server`.
 
-Plugin code is GPL-3.0-only. Fernomade dependencies are Apache-2.0; dependency license notices are included in each package.
+Plugin code is GPL-3.0-only. FerNomade protocol code is Apache-2.0 and its screen model includes MIT-licensed vt100 code. Each package includes dependency license notices.

@@ -2,3 +2,5 @@ FerNomade
 Copyright 2026 AnalyseDeCircuit
 
 This product includes FerNomade protocol components developed by AnalyseDeCircuit.
+The SSP screen model contains modified portions of vt100 0.16.2 by Jesse
+Luehrs (2016), distributed under the MIT license in LICENSE.vt100.

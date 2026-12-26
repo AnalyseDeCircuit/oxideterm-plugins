@@ -15,6 +15,6 @@ node scripts/verify-mosh.mjs
 
 构建使用固定提交的 Fernomade 引擎和 Cargo.lock。`src/wire.rs` 保存版本 1 的管道协议，与宿主 `oxideterm-mosh/src/wire.rs` 一致。修改协议时须同步两端并更新协议版本。
 
-六平台构建由 `.github/workflows/remote-desktop.yml` 执行，每个平台验证归档内的可执行文件、二进制输入输出、预测确认、缩放和退出。真实 UDP 验证位于宿主的 `oxideterm-mosh/tests/plugin_process.rs`，通过本地 `mosh-server` 执行。
+`.github/workflows/remote-desktop.yml` 在 macOS、Linux 和 Windows 的 x64、ARM64 上验证归档内的可执行文件、二进制输入输出、预测确认、缩放和退出。Linux LoongArch64 和 RISC-V 64 包通过交叉编译生成，检查 ELF 目标架构。宿主的 `oxideterm-mosh/tests/plugin_process.rs` 通过本地 `mosh-server` 验证真实 UDP 通信。
 
-插件代码采用 GPL-3.0-only；Fernomade 依赖采用 Apache-2.0，依赖许可证随归档一并分发。
+插件代码采用 GPL-3.0-only。FerNomade 协议代码采用 Apache-2.0，屏幕模型包含 MIT 许可的 vt100 代码。依赖许可证随归档一并分发。

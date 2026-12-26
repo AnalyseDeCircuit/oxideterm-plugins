@@ -273,12 +273,17 @@ async fn run_session(
     let started_at = Instant::now();
     let mut previous_loop = started_at;
     let mut runtime = SessionRuntime::new(key, monotonic_time(started_at));
-    runtime.queue_resize(columns, rows);
     let mut prediction_ids = PredictionIdMap::default();
     let mut receive_buffer = vec![0_u8; MAX_DATAGRAM_BYTES];
     let bytes = Arc::new(Semaphore::new(EVENT_OUTPUT_BYTES));
     let mut pending = VecDeque::new();
     let mut ending = false;
+    if let Err(error) = runtime.queue_resize(columns, rows) {
+        pending.push_back(QueuedEvent::new(MoshSessionEvent::Failed(
+            error.to_string(),
+        )));
+        ending = true;
+    }
 
     loop {
         if !ending {
@@ -327,10 +332,10 @@ async fn run_session(
                         queue_prediction_input(&mut runtime, &mut prediction_ids, prediction_id, bytes)
                             .map(|_| Vec::new())
                     }
-                    Some(MoshSessionCommand::Resize { columns, rows }) => {
-                        if columns > 0 && rows > 0 { runtime.queue_resize(columns, rows); }
-                        Ok(Vec::new())
+                    Some(MoshSessionCommand::Resize { columns, rows }) if columns > 0 && rows > 0 => {
+                        runtime.queue_resize(columns, rows).map(|_| Vec::new())
                     }
+                    Some(MoshSessionCommand::Resize { .. }) => Ok(Vec::new()),
                     Some(MoshSessionCommand::Shutdown) => runtime.request_shutdown(monotonic_time(started_at)),
                     Some(MoshSessionCommand::Cancel) | None => { let _ = runtime.cancel(); return; }
                 };
@@ -703,7 +708,9 @@ mod tests {
     fn terminal_prediction_ids_do_not_depend_on_protocol_state_numbers() {
         let key = SessionKey::decode(SYNTHETIC_KEY).expect("synthetic key must decode");
         let mut runtime = SessionRuntime::new(key, MonotonicTime::from_milliseconds(0));
-        runtime.queue_resize(80, 24);
+        runtime
+            .queue_resize(80, 24)
+            .expect("initial viewport must fit");
         runtime
             .poll(MonotonicTime::from_milliseconds(0))
             .expect("initial protocol state must open");
