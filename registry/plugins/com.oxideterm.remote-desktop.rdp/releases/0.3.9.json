@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.3.9",
+    "engines": {
+      "oxideterm": ">=2.4.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-aarch64-apple-darwin.zip",
+        "checksum": "sha256:d8a6b2eb41114a1b73e53870a5916ca5dfaa93f704d85fc2e2fef6f43239ad20",
+        "size": 5529550
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-x86_64-apple-darwin.zip",
+        "checksum": "sha256:b3f4bed2b256bee35bc8134dcd133b52c4b0c2cda38edfc87f985b42c3d966e9",
+        "size": 5844200
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:f57991223fc3227c87afaf4f801eb2fbda81d6ba2d381f653d35da9cf8127348",
+        "size": 8383747
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:2e9e8d7a45fd856c1d152155625fbf52227eeaae17b9d2875abe4dc1690ae9e4",
+        "size": 8828961
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:f03e57bed97994449c9633c7dc1e4881da9b46d078cfb82ff1f43b4133d4b261",
+        "size": 8068233
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:39b46fd566f804359b6fae4172d5b081ad14744c5336afe7abe3b0d667140ad9",
+        "size": 8482876
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:8ed44ecd6bc149fdf32ed791c82828d85923f893e50baa01c2da9de2914e1a00",
+        "size": 5192331
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/rdp-v0.3.9/rdp-0.3.9-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:b10e684f91c95f533d964673baca76de3f7a3b092790077cffd546184e42b406",
+        "size": 4815966
+      }
+    ]
+  },
+  "publishedAt": "2026-12-26T10:55:17Z"
+}
