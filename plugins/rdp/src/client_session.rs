@@ -240,8 +240,7 @@ pub(super) async fn connect_native_rdp(
         .await?;
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let erased_stream: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(upgraded_stream);
-    let mut upgraded_framed =
-        ironrdp_tokio::TokioFramed::new_with_leftover(erased_stream, leftover_bytes);
+    let mut handshake = diagnostics::Handshake::start(erased_stream, leftover_bytes);
     let server_public_key = ironrdp_tls::extract_tls_server_public_key(&tls_cert)
         .ok_or_else(|| connector::general_err!("unable to extract TLS server public key"))?;
     let connection_result = {
@@ -249,7 +248,7 @@ pub(super) async fn connect_native_rdp(
         let connect_finalize = ironrdp_tokio::connect_finalize(
             upgraded,
             connector,
-            &mut upgraded_framed,
+            &mut handshake,
             &mut network_client,
             connector::ServerName::new(config.destination.host().to_string()),
             server_public_key.to_owned(),
@@ -263,13 +262,15 @@ pub(super) async fn connect_native_rdp(
         tokio::pin!(connect_finalize);
         loop {
             tokio::select! {
-                result = &mut connect_finalize => break result?.into_connected()?,
+                result = &mut connect_finalize => break result,
                 input = input_rx.recv() => {
                     defer_or_cancel_preconnection_input(input, &mut deferred_inputs)?;
                 }
             }
         }
     };
+    let (outcome, upgraded_framed) = diagnostics::Handshake::finish(handshake, connection_result)?;
+    let connection_result = outcome.into_connected()?;
     for input in deferred_inputs {
         // Preserve resize and input events generated while the certificate
         // dialog was visible, after authentication has established the session.

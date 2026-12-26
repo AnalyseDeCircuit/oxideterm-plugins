@@ -6,6 +6,9 @@ use ironrdp_core::DecodeErrorKind;
 use std::error::Error;
 use std::fmt::{self, Write as _};
 
+mod licensing;
+pub(super) use licensing::Handshake;
+
 /// Extracts the static `[context]` prefix from an `ironrdp_error::Error` Display
 /// representation without buffering or copying the trailing `kind` payload.
 pub(super) fn error_context(error: &impl fmt::Display) -> String {
