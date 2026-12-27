@@ -5,10 +5,12 @@ use super::*;
 use ironrdp::connector::{Sequence as _, connection_activation::ConnectionActivationSequence};
 use ironrdp::pdu::{
     Action,
-    mcs::{McsMessage, SendDataIndicationCtx},
-    rdp::headers::{ShareControlPdu, ShareDataPdu},
+    mcs::{McsMessage, SendDataIndication, SendDataIndicationCtx},
+    rdp::headers::{ShareControlHeader, ShareControlPdu, ShareDataPdu, ShareDataPduType},
     x224::X224,
 };
+use ironrdp_core::encode_vec;
+use std::borrow::Cow;
 
 fn is_header_only_deactivation(data: &[u8]) -> bool {
     // xrdp 0.9.x (xrdp_rdp_send_deactivate) and Windows XP omit the entire
@@ -40,8 +42,7 @@ pub(super) fn process_server_frame(
             // Some xrdp servers repeat the final Font Map after activation.
             McsMessage::SendDataIndication(data)
                 if data.channel_id == io_channel_id
-                    && data.user_data.get(14)
-                        == Some(&(ironrdp::pdu::rdp::headers::ShareDataPduType::FontMap as u8)) =>
+                    && data.user_data.get(14) == Some(&(ShareDataPduType::FontMap as u8)) =>
             {
                 if let Ok(control) =
                     ironrdp::pdu::rdp::headers::decode_share_control(SendDataIndicationCtx {
@@ -50,8 +51,10 @@ pub(super) fn process_server_frame(
                         user_data: &data.user_data,
                     })
                     && let ShareControlPdu::Data(header) = control.pdu
-                    && matches!(header.share_data_pdu, ShareDataPdu::FontMap(_))
+                    && header.share_data_pdu.share_header_type() == ShareDataPduType::FontMap
                 {
+                    // A repeated Font Map still contributes to the shared bulk history.
+                    stage.decompress_share_data(header)?;
                     return Ok(Vec::new());
                 }
             }
@@ -71,6 +74,21 @@ pub(super) fn process_server_frame(
         }
     }
     stage.process(image, action, payload, None)
+}
+
+// The connector consumes complete server frames, so preserve the original
+// routing and share identifiers when replacing a compressed handshake body.
+fn encode_server_control(
+    data: &SendDataIndication<'_>,
+    control: ShareControlHeader,
+) -> SessionResult<Vec<u8>> {
+    let body = encode_vec(&control).map_err(session::SessionError::encode)?;
+    encode_vec(&X224(SendDataIndication {
+        initiator_id: data.initiator_id,
+        channel_id: data.channel_id,
+        user_data: Cow::Borrowed(&body),
+    }))
+    .map_err(session::SessionError::encode)
 }
 
 /// A resize handshake shares the existing stream and channel processors. It must
@@ -112,6 +130,7 @@ impl RdpReactivation {
         payload: &[u8],
     ) -> SessionResult<Vec<ActiveStageOutput>> {
         let io_channel_id = self.sequence.io_channel_id();
+        let mut decoded_frame = None;
         let handshake = if action == Action::X224 {
             let message = ironrdp_core::decode::<X224<McsMessage<'_>>>(payload)
                 .map_err(session::SessionError::decode)?
@@ -131,14 +150,37 @@ impl RdpReactivation {
                         })
                         .map_err(session::SessionError::decode)?;
                     match control.pdu {
-                        ShareControlPdu::Data(header) => match header.share_data_pdu {
+                        ShareControlPdu::Data(header) => match header
+                            .share_data_pdu
+                            .share_header_type()
+                        {
                             // This is an informational topology notification, not a
                             // finalization response. Bitmap capabilities own canvas size.
-                            ShareDataPdu::MonitorLayout(_) => return Ok(Vec::new()),
-                            ShareDataPdu::Synchronize(_)
-                            | ShareDataPdu::Control(_)
-                            | ShareDataPdu::FontMap(_)
-                            | ShareDataPdu::ServerSetErrorInfo(_) => true,
+                            ShareDataPduType::MonitorLayoutPdu => {
+                                stage.decompress_share_data(header)?;
+                                return Ok(Vec::new());
+                            }
+                            ShareDataPduType::Synchronize
+                            | ShareDataPduType::Control
+                            | ShareDataPduType::FontMap
+                            | ShareDataPduType::SetErrorInfoPdu => {
+                                // xrdp can keep compression active during a resize. The
+                                // connector accepts plain X224 frames, while the live
+                                // stage owns the history shared with graphics and channels.
+                                if matches!(header.share_data_pdu, ShareDataPdu::Compressed { .. })
+                                {
+                                    let decoded = stage.decompress_share_data(header)?;
+                                    decoded_frame = Some(encode_server_control(
+                                        &data,
+                                        ShareControlHeader {
+                                            share_control_pdu: ShareControlPdu::Data(decoded),
+                                            pdu_source: control.pdu_source,
+                                            share_id: control.share_id,
+                                        },
+                                    )?);
+                                }
+                                true
+                            }
                             _ => false,
                         },
                         ShareControlPdu::ServerDeactivateAll(_) => {
@@ -174,7 +216,11 @@ impl RdpReactivation {
 
         let mut buffer = WriteBuf::new();
         self.sequence
-            .step(payload, None, &mut buffer)
+            .step(
+                decoded_frame.as_deref().unwrap_or(payload),
+                None,
+                &mut buffer,
+            )
             .map_err(|error| session::custom_err!("display reactivation handshake", error))?;
         let mut outputs = response_frame_output(buffer.filled().to_vec())?;
         if !self.negotiated
@@ -235,19 +281,18 @@ mod tests {
         fast_path::{
             EncryptionFlags, FastPathHeader, FastPathUpdatePdu, Fragmentation, UpdateCode,
         },
-        mcs::{DisconnectProviderUltimatum, DisconnectReason, SendDataIndication},
+        mcs::{DisconnectProviderUltimatum, DisconnectReason},
         rdp::{
             capability_sets::{
                 Bitmap, BitmapDrawingFlags, CapabilitySet, DemandActive, InputFlags,
                 ServerDemandActive,
             },
             finalization_messages::{FontPdu, MonitorLayoutPdu},
-            headers::{CompressionFlags, ShareControlHeader, ShareDataHeader, StreamPriority},
+            headers::{CompressionFlags, ShareDataHeader, StreamPriority},
         },
     };
     use ironrdp::svc::StaticChannelSet;
-    use ironrdp_core::encode_vec;
-    use std::{any::TypeId, borrow::Cow};
+    use std::any::TypeId;
     use tokio::io::AsyncWriteExt as _;
 
     const IO: u16 = 1003;
@@ -439,6 +484,57 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn compressed_xrdp_finalization_preserves_bulk_history_across_resizes() {
+        let mut stage = stage();
+        let mut image = DecodedImage::new(RDP_DECODED_FRAME_PIXEL_FORMAT, 320, 200);
+        let factory = connection().activation_factory;
+        let mut activation = RdpReactivation::new(factory.create(), true, false);
+        // xrdp includes the 18-byte headers in both lengths. RDP5 MPPC encodes
+        // literals below 128 verbatim, followed here by two history references.
+        let compressed = |kind, flags, size, body: &[u8]| {
+            let len = 18 + body.len() as u8;
+            let mut data = vec![
+                len, 0, 0x17, 0, 0xe9, 3, 2, 0, 0, 0, 0, 1, size, 0, kind, flags, len, 0,
+            ];
+            data.extend_from_slice(body);
+            server_data(IO, &data)
+        };
+        for packet in [
+            demand_active(),
+            compressed(0x1f, 0xa1, 22, &[1, 0, 0, 0]),
+            compressed(0x14, 0x21, 26, &[4, 0, 0, 0, 0, 0, 0, 0]),
+            compressed(0x28, 0x21, 26, &[0, 0, 0, 0, 3, 0, 4, 0]),
+        ] {
+            activation
+                .process(&mut stage, &mut image, Action::X224, &packet)
+                .unwrap();
+        }
+        assert!(activation.finished());
+        // An extra Font Map copies the last eight bytes. Ignoring its compressed
+        // body would move the next Control reference away from the Cooperate PDU.
+        let duplicate = compressed(0x28, 0x21, 26, &[0xf9, 0x18, 0]);
+        assert!(
+            process_server_frame(&mut stage, &mut image, Action::X224, &duplicate, IO)
+                .unwrap()
+                .is_empty()
+        );
+        let mut next = RdpReactivation::new(factory.create(), true, false);
+        for packet in [
+            demand_active(),
+            compressed(0x14, 0x21, 26, &[0xfb, 0x18, 0]),
+            share_data(ShareDataPdu::FontMap(FontPdu::default())),
+        ] {
+            next.process(&mut stage, &mut image, Action::X224, &packet)
+                .unwrap();
+        }
+        assert!(next.finished());
+        let truncated = compressed(0x28, 0x21, 26, &[0, 0]);
+        assert!(
+            process_server_frame(&mut stage, &mut image, Action::X224, &truncated, IO).is_err()
+        );
     }
 
     #[tokio::test]

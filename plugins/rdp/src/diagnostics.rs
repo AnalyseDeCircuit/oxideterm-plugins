@@ -118,12 +118,21 @@ pub(super) fn session_failure(
         }
         source = current.source();
     }
-    if context == "DisplayControl limits"
-        && let session::SessionErrorKind::Reason(reason) = error.kind()
+    // Only fixed protocol labels are safe to expose from a free-form reason.
+    if let session::SessionErrorKind::Reason(reason) = error.kind()
         && matches!(
-            reason.as_str(),
-            "requested monitor count exceeds server limit"
-                | "requested monitor area exceeds server limit"
+            (context.as_str(), reason.as_str()),
+            (
+                "DisplayControl limits",
+                "requested monitor count exceeds server limit"
+                    | "requested monitor area exceeds server limit"
+            ) | (
+                "IO channel",
+                "unhandled PDU: \"Synchronize PDU\""
+                    | "unhandled PDU: \"Control PDU\""
+                    | "unhandled PDU: \"Font Map PDU\""
+                    | "invalid auto-reconnect status PDU"
+            )
         )
     {
         message.push_str(&format!("; {reason}"));
@@ -184,6 +193,17 @@ mod tests {
         assert_eq!(
             session_failure(&error).0,
             "RDP session ended: read RDP frame: session error"
+        );
+        let error = session::reason_err!("IO channel", "unhandled PDU: \"Control PDU\"");
+        assert_eq!(
+            session_failure(&error).0,
+            "RDP session ended: IO channel: session error; unhandled PDU: \"Control PDU\""
+        );
+        let error =
+            session::reason_err!("IO channel", "unhandled PDU: \"synthetic-private-payload\"");
+        assert_eq!(
+            session_failure(&error).0,
+            "RDP session ended: IO channel: session error"
         );
         let error = session::SessionError::pdu(ironrdp::pdu::pdu_other_err!(
             "DisplayControl limits",
