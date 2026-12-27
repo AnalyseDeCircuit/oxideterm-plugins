@@ -223,10 +223,7 @@ fn h264_frame_to_bgra(rect: RfbRect, frame: DecodedH264Frame) -> Result<Vec<u8>,
         }
     }
     bgra.truncate(output_len);
-    for pixel in bgra.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-        pixel[3] = 255;
-    }
+    oxideterm_pixels::Transform::RgbaToOpaqueBgra.apply(&mut bgra);
     Ok(bgra)
 }
 

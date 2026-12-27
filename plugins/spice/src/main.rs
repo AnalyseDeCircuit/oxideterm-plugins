@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod bridge;
+#[path = "../../../shared/desktop_draw.rs"]
+mod desktop_draw;
 mod scancodes;
 
 use std::io::{self, BufReader, Write};

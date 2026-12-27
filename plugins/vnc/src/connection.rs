@@ -1058,7 +1058,8 @@ fn run_vnc_io_owner(
             }
         }
         let old_size = (framebuffer.width, framebuffer.height);
-        let framebuffer_change = match framebuffer.try_apply(
+        let framebuffer_change = match framebuffer.apply_for_host(
+            event_writer.stager().supports_commands(),
             event,
             !sent_initial_frame || session_state.force_next_base_frame.load(Ordering::Acquire),
         ) {

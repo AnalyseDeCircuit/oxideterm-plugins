@@ -114,6 +114,50 @@ fn framebuffer_copies_rect_without_overlapping_corruption() {
         framebuffer.frame().bytes,
         vec![1, 0, 0, 255, 1, 0, 0, 255, 2, 0, 0, 255]
     );
+    let batch = || {
+        VncServerEvent::Batch(vec![
+            VncServerEvent::SolidFill(
+                RfbRect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                [9, 0, 0, 255],
+            ),
+            VncServerEvent::CopyRect {
+                dst,
+                src_x: 0,
+                src_y: 0,
+            },
+        ])
+    };
+    let mut legacy = VncFramebuffer::new(3, 1);
+    legacy.bgra.clone_from(&framebuffer.bgra);
+    let Some(VncFramebufferChange::Updates(updates)) =
+        framebuffer.apply_for_host(true, batch(), false).unwrap()
+    else {
+        panic!("expected ordered commands")
+    };
+    assert_eq!(
+        updates[0].draw,
+        Some(oxideterm_remote_desktop::graphics::Draw::SolidFill {
+            bgra: [9, 0, 0, 255]
+        })
+    );
+    assert_eq!(
+        updates[1].draw,
+        Some(oxideterm_remote_desktop::graphics::Draw::CopyRect { x: 0, y: 0 })
+    );
+    assert!(updates.iter().all(|u| u.bytes.is_empty()));
+    let change = legacy
+        .apply_for_host(false, batch(), false)
+        .unwrap()
+        .unwrap();
+    let pixels = vnc_frame_event_for_change(&legacy, change, &mut true, false);
+    assert!(!pixels.has_draw_commands());
+    assert_eq!(legacy.bgra, [9, 0, 0, 255, 9, 0, 0, 255, 1, 0, 0, 255]);
+    assert_eq!(legacy.bgra, framebuffer.bgra);
 }
 
 #[test]

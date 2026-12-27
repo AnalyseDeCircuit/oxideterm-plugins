@@ -1158,6 +1158,9 @@ enum VncServerEvent {
     },
     ExtendedDesktopSize(VncExtendedDesktopSize),
     RawImage(RfbRect, Vec<u8>),
+    // Tight and H.264 have already written every alpha byte during decoding.
+    OpaqueImage(RfbRect, Vec<u8>),
+    SolidFill(RfbRect, [u8; 4]),
     CopyRect {
         dst: RfbRect,
         src_x: u16,
@@ -1236,8 +1239,12 @@ impl VncFramebuffer {
                 self.bgra = next;
                 Ok(Some(VncFramebufferChange::Full))
             }
-            VncServerEvent::RawImage(rect, data) => {
-                Ok(self.draw_rect(rect, data).and_then(|(rect, data)| {
+            VncServerEvent::SolidFill(rect, color) => Ok(self
+                .fill_rect(rect, color)
+                .and_then(|r| self.frame_update(r))
+                .map(|update| VncFramebufferChange::Updates(vec![update]))),
+            image @ (VncServerEvent::RawImage(..) | VncServerEvent::OpaqueImage(..)) => {
+                Ok(self.draw_rect(image).and_then(|(rect, data)| {
                     let update = if let Some(bytes) = data {
                         self.frame_update_from_bytes(rect, bytes)
                     } else {
@@ -1261,8 +1268,9 @@ impl VncFramebuffer {
                 let mut full = false;
                 for event in events {
                     match event {
-                        VncServerEvent::RawImage(rect, bytes) => {
-                            if let Some((rect, data)) = self.draw_rect(rect, bytes) {
+                        image
+                        @ (VncServerEvent::RawImage(..) | VncServerEvent::OpaqueImage(..)) => {
+                            if let Some((rect, data)) = self.draw_rect(image) {
                                 if !full {
                                     if base_requested
                                         && rect.width as u32 == self.width
@@ -1278,6 +1286,15 @@ impl VncFramebuffer {
                                         single = if regions.is_empty() { data } else { None };
                                         push_region(&mut regions, rect);
                                     }
+                                }
+                            }
+                        }
+                        VncServerEvent::SolidFill(rect, color) => {
+                            if let Some(rect) = self.fill_rect(rect, color) {
+                                full |= base_requested;
+                                if !full {
+                                    single = None;
+                                    push_region(&mut regions, rect);
                                 }
                             }
                         }
@@ -1379,11 +1396,12 @@ impl VncFramebuffer {
         )
     }
 
-    fn draw_rect(
-        &mut self,
-        rect: RfbRect,
-        mut data: Vec<u8>,
-    ) -> Option<(RfbRect, Option<Vec<u8>>)> {
+    fn draw_rect(&mut self, image: VncServerEvent) -> Option<(RfbRect, Option<Vec<u8>>)> {
+        let (rect, mut data, opaque) = match image {
+            VncServerEvent::RawImage(rect, bytes) => (rect, bytes, false),
+            VncServerEvent::OpaqueImage(rect, bytes) => (rect, bytes, true),
+            _ => return None,
+        };
         if self.width == 0 || self.height == 0 {
             return None;
         }
@@ -1393,7 +1411,9 @@ impl VncFramebuffer {
             return None;
         }
         data.truncate(needed);
-        set_bgra_alpha_opaque(&mut data);
+        if !opaque {
+            set_bgra_alpha_opaque(&mut data);
+        }
         if clipped == rect
             && u32::from(rect.width) == self.width
             && u32::from(rect.height) == self.height
@@ -1585,6 +1605,7 @@ fn remote_rect_to_rfb(rect: RemoteDesktopRect) -> Option<RfbRect> {
 mod audio;
 mod capabilities;
 mod clipboard_ext;
+mod commands;
 mod connection;
 mod decode;
 mod desktop_size;

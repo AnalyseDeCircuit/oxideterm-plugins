@@ -239,6 +239,7 @@ pub(super) fn vnc_frame_event_for_change(
     if (force_base_frame || !*sent_initial_frame)
         && let VncFramebufferChange::Updates(updates) = &mut change
         && let [update] = updates.as_mut_slice()
+        && update.draw.is_none()
         && update.rect == RemoteDesktopRect::new(0, 0, framebuffer.width, framebuffer.height)
     {
         *sent_initial_frame = true;
@@ -330,14 +331,15 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
                 ..Default::default()
             }
         }
-        VncServerEvent::RawImage(rect, _) | VncServerEvent::CopyRect { dst: rect, .. } => {
-            VncServerEventSummary {
-                dirty_rects: 1,
-                dirty_pixels: rfb_rect_pixels(*rect),
-                side_events: 0,
-                ..Default::default()
-            }
-        }
+        VncServerEvent::RawImage(rect, _)
+        | VncServerEvent::OpaqueImage(rect, _)
+        | VncServerEvent::SolidFill(rect, _)
+        | VncServerEvent::CopyRect { dst: rect, .. } => VncServerEventSummary {
+            dirty_rects: 1,
+            dirty_pixels: rfb_rect_pixels(*rect),
+            side_events: 0,
+            ..Default::default()
+        },
         VncServerEvent::ClipboardText(_)
         | VncServerEvent::ClipboardExtended(_)
         | VncServerEvent::CursorShape(_)
@@ -570,7 +572,10 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
                         VncObservedCapability::Jpeg,
                     ));
                 }
-                events.push(VncServerEvent::RawImage(rect, tight.bgra));
+                events.push(match tight.fill {
+                    Some(color) => VncServerEvent::SolidFill(rect, color),
+                    None => VncServerEvent::OpaqueImage(rect, tight.bgra),
+                });
             }
             VNC_ENCODING_ZRLE | VNC_ENCODING_ZYWRLE => {
                 let levels = if encoding == VNC_ENCODING_ZYWRLE {
@@ -595,7 +600,7 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
                     VncObservedCapability::H264,
                 ));
                 if let Some(bgra) = decoded {
-                    events.push(VncServerEvent::RawImage(rect, bgra));
+                    events.push(VncServerEvent::OpaqueImage(rect, bgra));
                 }
             }
             VNC_ENCODING_DESKTOP_SIZE => {

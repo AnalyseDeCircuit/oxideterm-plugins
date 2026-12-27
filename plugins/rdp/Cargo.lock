@@ -2573,12 +2573,12 @@ dependencies = [
 [[package]]
 name = "oxideterm-atomic-file"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 
 [[package]]
 name = "oxideterm-audit"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -2603,7 +2603,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-environment"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "serde_json",
 ]
@@ -2622,7 +2622,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-pcm-audio"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e85f5bf67fa21d912fefb54b582c86cf92d3117#4e85f5bf67fa21d912fefb54b582c86cf92d3117"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=10cddedc058f988e4c19b01b825be3a007a8935d#10cddedc058f988e4c19b01b825be3a007a8935d"
 dependencies = [
  "block2",
  "cpal",
@@ -2637,7 +2637,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-portable-runtime"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-rdp-helper"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "cap-std",
  "cpal",
@@ -2688,7 +2688,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-desktop"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-atomic-file",
@@ -2706,7 +2706,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-surface"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "libc",
  "memmap2",
@@ -2718,7 +2718,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-secret-store"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ca0002111b9f0a4d7366e62256dbcf8a5cf96944#ca0002111b9f0a4d7366e62256dbcf8a5cf96944"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
 dependencies = [
  "anyhow",
  "argon2",

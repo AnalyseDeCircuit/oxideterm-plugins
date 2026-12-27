@@ -114,6 +114,7 @@ fn promote_supported(status: &mut NegotiatedCapabilityStatus, observed: bool) ->
 pub(super) struct VncTightRectangle {
     pub(super) bgra: Vec<u8>,
     pub(super) used_jpeg: bool,
+    pub(super) fill: Option<[u8; 4]>,
 }
 
 pub(super) struct VncTightState {
@@ -173,12 +174,10 @@ pub(super) fn read_tight_rect(
 fn read_tight_fill(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRectangle, String> {
     let rgb = read_exact_array::<3, _>(reader)
         .map_err(|error| format!("VNC Tight fill color read failed: {error}"))?;
-    let mut bgra = vec![0; rect_byte_len(rect)?];
-    for pixel in bgra.chunks_exact_mut(4) {
-        pixel.copy_from_slice(&[rgb[2], rgb[1], rgb[0], u8::MAX]);
-    }
+    rect_byte_len(rect)?;
     Ok(VncTightRectangle {
-        bgra,
+        bgra: Vec::new(),
+        fill: Some([rgb[2], rgb[1], rgb[0], u8::MAX]),
         used_jpeg: false,
     })
 }
@@ -204,25 +203,10 @@ fn read_tight_jpeg(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRect
         return Err("VNC Tight JPEG dimensions do not match its rectangle.".to_string());
     }
     let mut bgra = rgba.into_raw();
-    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
-    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
-    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
-    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
-    let (chunks, remainder) = bgra.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let word = u128::from_le_bytes(*chunk);
-        let converted = OPAQUE_ALPHA_U128_LE
-            | (word & G_MASK_U128_LE)
-            | ((word & B_MASK_U128_LE) >> 16)
-            | ((word & R_MASK_U128_LE) << 16);
-        *chunk = converted.to_le_bytes();
-    }
-    for pixel in remainder.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-        pixel[3] = u8::MAX;
-    }
+    oxideterm_pixels::Transform::RgbaToOpaqueBgra.apply(&mut bgra);
     Ok(VncTightRectangle {
         bgra,
+        fill: None,
         used_jpeg: true,
     })
 }
@@ -293,6 +277,7 @@ fn read_tight_basic(
     };
     Ok(VncTightRectangle {
         bgra,
+        fill: None,
         used_jpeg: false,
     })
 }
@@ -951,10 +936,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            tight.bgra,
-            vec![0x30, 0x20, 0x10, 0xff, 0x30, 0x20, 0x10, 0xff]
-        );
+        assert_eq!(tight.fill, Some([0x30, 0x20, 0x10, 0xff]));
+        assert!(tight.bgra.is_empty());
         assert!(!tight.used_jpeg);
     }
 

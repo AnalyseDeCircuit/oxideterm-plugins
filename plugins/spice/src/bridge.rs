@@ -23,12 +23,12 @@ use oxideterm_remote_desktop::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus, RemoteDesktopClipboardData,
     RemoteDesktopClipboardFormat, RemoteDesktopCursorShape, RemoteDesktopEndpoint,
     RemoteDesktopErrorCategory, RemoteDesktopFileTransferFailureKind, RemoteDesktopFrame,
-    RemoteDesktopFrameCompression, RemoteDesktopFrameFormat, RemoteDesktopFrameUpdate,
-    RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKeyState,
-    RemoteDesktopLockKeys, RemoteDesktopMonitorLayout, RemoteDesktopMouseButton,
-    RemoteDesktopMouseButtonState, RemoteDesktopPointerMode, RemoteDesktopRect,
-    RemoteDesktopSecret, RemoteDesktopSessionOptions, RemoteDesktopSessionStatus,
-    RemoteDesktopSize, RemoteDesktopSpiceCompression, RemoteDesktopSpiceVideoCodec,
+    RemoteDesktopFrameFormat, RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent,
+    RemoteDesktopHelperRequest, RemoteDesktopKeyState, RemoteDesktopLockKeys,
+    RemoteDesktopMonitorLayout, RemoteDesktopMouseButton, RemoteDesktopMouseButtonState,
+    RemoteDesktopPointerMode, RemoteDesktopRect, RemoteDesktopSecret, RemoteDesktopSessionOptions,
+    RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopSpiceCompression,
+    RemoteDesktopSpiceVideoCodec,
 };
 use tokio::sync::mpsc::Sender as TokioSender;
 
@@ -958,7 +958,7 @@ impl SpiceSessionBridge {
                 let source_changed =
                     self.sources.insert(display_channel_id, source) != Some(source);
                 // Convert incoming RGBA8 once into GPUI's native opaque BGRA8 order.
-                convert_rgba_to_opaque_bgra(&mut pixels);
+                oxideterm_pixels::Transform::RgbaToOpaqueBgra.apply(&mut pixels);
                 let is_full_rect = rect.x == 0
                     && rect.y == 0
                     && rect.width == surface_width
@@ -978,9 +978,67 @@ impl SpiceSessionBridge {
                     entry.height = surface_height;
                     entry.pixels.clear();
                 }
-                if is_full_rect && pixels.len() == expected_surface_bytes {
-                    entry.pixels.clone_from(&pixels);
-                } else {
+                // OxideSpice may merge several CopyBits and paints into one snapshot.
+                // Verify it against this display's last pixels before changing the backing.
+                let command = (|| {
+                    if !self.stager.supports_commands()
+                        || self.awaiting_base
+                        || layout_changed
+                        || source_changed
+                        || full_refresh
+                        || self.last_published_frame
+                            != Some((self.layout.0, self.layout.1, self.desktop_epoch))
+                    {
+                        return None;
+                    }
+                    let &(_, ox, oy, _, _) =
+                        self.layout.2.iter().find(|p| p.0 == display_channel_id)?;
+                    let size = RemoteDesktopSize {
+                        width: self.layout.0,
+                        height: self.layout.1,
+                    };
+                    let local = RemoteDesktopRect::new(rect.x, rect.y, rect.width, rect.height);
+                    let target = RemoteDesktopRect {
+                        x: ox.checked_add(local.x)?,
+                        y: oy.checked_add(local.y)?,
+                        ..local
+                    };
+                    if !target.fits_in(size)
+                        || self.layout.2.iter().any(|&(id, x, y, w, h)| {
+                            id != display_channel_id
+                                && x < target.x + target.width
+                                && y < target.y + target.height
+                                && x.saturating_add(w) > target.x
+                                && y.saturating_add(h) > target.y
+                        })
+                    {
+                        return None;
+                    }
+                    let old = crate::desktop_draw::Rows::new(&entry.pixels, surface_width, local)?;
+                    let new = crate::desktop_draw::Rows::new(
+                        &pixels,
+                        rect.width,
+                        RemoteDesktopRect::new(0, 0, rect.width, rect.height),
+                    )?;
+                    if let Some(draw) = new.solid() {
+                        return Some(RemoteDesktopHelperEvent::FrameUpdate {
+                            update: draw
+                                .update(size, target)
+                                .with_graphics_epoch(self.desktop_epoch),
+                        });
+                    }
+                    let RemoteDesktopHelperEvent::FrameUpdateBatch { mut batch } =
+                        new.scroll(old, size, target, None)?
+                    else {
+                        return None;
+                    };
+                    for update in &mut batch.updates {
+                        update.graphics_epoch = self.desktop_epoch;
+                    }
+                    Some(RemoteDesktopHelperEvent::FrameUpdateBatch { batch })
+                })();
+                let complete_surface = is_full_rect && pixels.len() == expected_surface_bytes;
+                if !complete_surface {
                     if source_changed {
                         entry.pixels.clear();
                     }
@@ -1029,11 +1087,40 @@ impl SpiceSessionBridge {
                     || source_changed
                     || (self.displays.len() == 1 && full_refresh && is_full_rect);
 
-                if emit_full_frame {
-                    if placements.len() == 1
-                        && is_full_rect
-                        && pixels.len() == expected_surface_bytes
+                if complete_surface {
+                    // Only inline pixel events need a second owner. Staging, multi-head
+                    // composition and draw commands can adopt the decoded surface directly.
+                    let surface = self.displays.get_mut(&display_channel_id).unwrap();
+                    if (emit_full_frame && placements.len() > 1)
+                        || (!emit_full_frame && command.is_some())
                     {
+                        surface.pixels = pixels;
+                        if emit_full_frame {
+                            out_events.extend(self.composite_frame());
+                        } else {
+                            out_events.extend(command);
+                        }
+                        return (out_events, out_requests);
+                    }
+                    if placements.len() == 1
+                        && let Some(staged) = self.stager.try_stage(
+                            size,
+                            RemoteDesktopFrameFormat::Bgra8,
+                            graphics_epoch,
+                            None,
+                            &[RemoteDesktopRect::new(0, 0, total_w, total_h)],
+                            &pixels,
+                        )
+                    {
+                        surface.pixels = pixels;
+                        self.staged = Some(staged);
+                        self.last_published_frame = Some((total_w, total_h, graphics_epoch));
+                        return (out_events, out_requests);
+                    }
+                    surface.pixels.clone_from(&pixels);
+                }
+                if emit_full_frame {
+                    if complete_surface {
                         self.last_published_frame = Some((total_w, total_h, graphics_epoch));
                         out_events.push(RemoteDesktopHelperEvent::Frame {
                             frame: RemoteDesktopFrame::new(
@@ -1047,19 +1134,21 @@ impl SpiceSessionBridge {
                         out_events.extend(self.composite_frame());
                     }
                 } else {
+                    if let Some(command) = command {
+                        out_events.push(command);
+                        return (out_events, out_requests);
+                    }
                     let dest_x = ox.saturating_add(rect.x.max(0) as u32);
                     let dest_y = oy.saturating_add(rect.y.max(0) as u32);
                     self.last_published_frame = Some((total_w, total_h, graphics_epoch));
                     out_events.push(RemoteDesktopHelperEvent::FrameUpdate {
-                        update: RemoteDesktopFrameUpdate {
+                        update: RemoteDesktopFrameUpdate::new(
                             size,
-                            rect: RemoteDesktopRect::new(dest_x, dest_y, rect.width, rect.height),
-                            format: RemoteDesktopFrameFormat::Bgra8,
-                            compression: RemoteDesktopFrameCompression::None,
-                            bytes: pixels,
-                            graphics_epoch,
-                            trace_id: None,
-                        },
+                            RemoteDesktopRect::new(dest_x, dest_y, rect.width, rect.height),
+                            RemoteDesktopFrameFormat::Bgra8,
+                            pixels,
+                        )
+                        .with_graphics_epoch(graphics_epoch),
                     });
                 }
             }
@@ -1925,27 +2014,6 @@ fn layout_to_monitor_request(layout: &RemoteDesktopMonitorLayout) -> HelperReque
         })
         .collect();
     HelperRequest::MonitorLayout { monitors }
-}
-
-fn convert_rgba_to_opaque_bgra(bytes: &mut [u8]) {
-    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
-    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
-    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
-    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
-
-    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let word = u128::from_le_bytes(*chunk);
-        let bgra = OPAQUE_ALPHA_U128_LE
-            | (word & G_MASK_U128_LE)
-            | ((word & B_MASK_U128_LE) >> 16)
-            | ((word & R_MASK_U128_LE) << 16);
-        *chunk = bgra.to_le_bytes();
-    }
-    for pixel in remainder.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-        pixel[3] = 0xff;
-    }
 }
 
 /// Maps GPUI's compact lowercase key names (e.g. `up`, `enter`, `control`, `f1`, `-`)

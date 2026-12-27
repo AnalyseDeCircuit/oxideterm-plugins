@@ -7,6 +7,9 @@ use super::*;
 pub(super) struct ClientRdpFrameState {
     pub(super) graphics_sync: RdpGraphicsSyncState,
     pub(super) graphics_accumulator: RdpGraphicsFrameAccumulator,
+    pub(super) last_wheel: Option<Instant>,
+    // Only retain one scroll candidate, never a second desktop for normal video.
+    pub(super) scroll_window: Option<(oxideterm_remote_desktop::RemoteDesktopRect, Vec<u8>)>,
     pub(super) graphics_epoch: u64,
     pub(super) awaiting_reactivation: bool,
     pub(super) pending_base_frame: bool,
@@ -21,6 +24,8 @@ impl Default for ClientRdpFrameState {
         Self {
             graphics_sync: RdpGraphicsSyncState::default(),
             graphics_accumulator: RdpGraphicsFrameAccumulator::default(),
+            last_wheel: None,
+            scroll_window: None,
             graphics_epoch: 0,
             awaiting_reactivation: false,
             pending_base_frame: false,
@@ -39,6 +44,7 @@ impl ClientRdpFrameState {
         }
         self.graphics_epoch = self.graphics_epoch.saturating_add(1).max(1);
         self.awaiting_reactivation = true;
+        self.scroll_window = None;
         self.graphics_sync.mark_needs_base();
         self.graphics_accumulator.clear();
         self.pending_base_frame = false;
@@ -419,7 +425,8 @@ pub(super) fn attach_client_virtual_channels(
                 .capabilities(caps)
         }));
     if !session_options.rdp.disable_graphics_pipeline {
-        dynamic_channels = dynamic_channels.with_dynamic_channel(new_egfx_channel());
+        dynamic_channels =
+            dynamic_channels.with_dynamic_channel(new_egfx_channel(output_tx.scroll_hint.clone()));
     }
     if session_options.audio.capture {
         dynamic_channels =
@@ -795,6 +802,10 @@ pub(super) async fn run_native_rdp_active_session(
                         active_stage.process_fastpath_input(&mut image, &events)?
                     }
                     RdpInputEvent::FastPath(events) => {
+                        if events.iter().any(|event| matches!(event, FastPathInputEvent::MouseEvent(mouse)
+                            if mouse.number_of_wheel_rotation_units != 0)) {
+                            frame_state.last_wheel = Some(Instant::now());
+                        }
                         active_stage.process_fastpath_input(&mut image, &events)?
                     }
                     RdpInputEvent::Clipboard(message) => {
@@ -1135,6 +1146,7 @@ pub(super) fn send_client_rdp_base_frame(
     }
     let trace_id = frame_state.next_graphics_trace_id();
     frame_state.graphics_accumulator.clear();
+    frame_state.scroll_window = None;
     let size = remote_size_for_image(image);
     let rect = oxideterm_remote_desktop::RemoteDesktopRect::new(0, 0, size.width, size.height);
     let output = match output_tx.stager.try_stage(
@@ -1202,6 +1214,64 @@ pub(super) fn send_client_rdp_graphics_update(
         return Ok(());
     };
 
+    // Disjoint updates (notably the new strip after a scroll) do not invalidate the candidate.
+    let previous = frame_state.scroll_window.take_if(|(old, _)| {
+        old.x < rect.x + rect.width
+            && old.y < rect.y + rect.height
+            && rect.x < old.x + old.width
+            && rect.y < old.y + old.height
+    });
+    if output_tx.stager.supports_commands()
+        && !frame_state.graphics_sync.needs_base()
+        && !frame_state.pending_base_frame
+        && frame_state.graphics_accumulator.pending_regions() == 0
+        && frame_format_for_image(image) == RemoteDesktopFrameFormat::Bgra8
+        && let Some(rows) = desktop_draw::Rows::new(image.data(), image.width().into(), rect)
+    {
+        let hint = output_tx.scroll_hint.swap(0, Ordering::Relaxed);
+        let size = remote_size_for_image(image);
+        let mut command = rows
+            .solid()
+            .map(|draw| RemoteDesktopHelperEvent::FrameUpdate {
+                update: draw.update(size, rect),
+            });
+        if command.is_none()
+            && (hint != 0
+                || frame_state
+                    .last_wheel
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(400)))
+            && !rect_covers_image(rect, image)
+            && (4096..=9 * 1024 * 1024).contains(&rect_pixels(rect))
+        {
+            let mut data = previous
+                .filter(|(region, _)| *region == rect)
+                .map(|(_, data)| data)
+                .unwrap_or_default();
+            let local =
+                oxideterm_remote_desktop::RemoteDesktopRect::new(0, 0, rect.width, rect.height);
+            if let Some(prior) = desktop_draw::Rows::new(&data, rect.width, local) {
+                command = rows.scroll(prior, size, rect, (hint != 0).then_some(hint));
+            }
+            data.clear();
+            data.reserve(rect_pixels(rect) as usize * 4);
+            for y in rect.y..rect.y + rect.height {
+                let begin = ((y * size.width + rect.x) * 4) as usize;
+                data.extend_from_slice(&image.data()[begin..begin + rect.width as usize * 4]);
+            }
+            frame_state.scroll_window = Some((rect, data));
+            // Seed the window from exactly the delta queued here, not a subsequent
+            // accumulator flush whose pixels may have changed in the meantime.
+            if command.is_none() {
+                frame_state.graphics_accumulator.queue_rect(rect);
+                return flush_rdp_graphics_updates(output_tx, image, frame_state, true);
+            }
+        }
+        if let Some(event) = command {
+            let trace = frame_state.next_graphics_trace_id();
+            let event = attach_graphics_metadata(event, frame_state.graphics_epoch, trace);
+            return send_client_rdp_graphics_event(output_tx, event, frame_state);
+        }
+    }
     if frame_state.graphics_sync.needs_base() || rect_covers_image(rect, image) {
         // Base frames are the synchronization boundary. Queue them through the
         // dedicated path so the first real desktop frame can publish Connected

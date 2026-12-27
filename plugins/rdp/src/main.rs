@@ -87,6 +87,8 @@ mod client_session;
 mod clipboard;
 mod config;
 mod control;
+#[path = "../../../shared/desktop_draw.rs"]
+mod desktop_draw;
 mod devices;
 mod diagnostics;
 mod display;
@@ -404,6 +406,7 @@ fn rdp_request_channel() -> (RdpRequestSender, RdpRequestReceiver) {
 
 #[derive(Clone)]
 struct ClientRdpOutputSender {
+    scroll_hint: Arc<std::sync::atomic::AtomicI32>,
     stager: oxideterm_remote_desktop::graphics::FrameStager,
     control_tx: mpsc::Sender<ClientRdpOutput>,
     graphics_tx: ClientRdpGraphicsSender,
@@ -557,6 +560,7 @@ fn client_rdp_output_channel_with_waker(
     });
     (
         ClientRdpOutputSender {
+            scroll_hint: Default::default(),
             stager: Default::default(),
             control_tx,
             graphics_tx: ClientRdpGraphicsSender {

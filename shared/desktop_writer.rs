@@ -16,10 +16,11 @@ const MAX_EVENTS: usize = 128;
 pub(crate) const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 
 pub(crate) fn pixels(event: &Event) -> usize {
+    // Commands consume queue space even without pixels; never elide a source-dependent copy.
     match event {
         Event::Frame { frame } => frame.bytes.len(),
-        Event::FrameUpdate { update } => update.bytes.len(),
-        Event::FrameUpdateBatch { batch } => batch.byte_len(),
+        Event::FrameUpdate { update } => update.bytes.len().max(usize::from(update.draw.is_some())),
+        Event::FrameUpdateBatch { batch } => batch.byte_len().max(1),
         _ => 0,
     }
 }
@@ -149,6 +150,7 @@ impl SharedEventWriter {
                 && let Some(Output::Owned(Event::FrameUpdate { update: previous })) =
                     q.frames.back()
                 && size != 0
+                && update.draw.is_none()
                 && !previous.bytes.is_empty()
                 && previous.rect == update.rect
                 && previous.size == update.size
@@ -225,7 +227,7 @@ fn drain(shared: &Shared, out: &mut impl io::Write, mut transport: SharedFrameWr
         };
         wake.notify_all();
         let result = match event {
-            Output::Owned(event) => transport.write(out, &event),
+            Output::Owned(event) => transport.write_owned(out, event),
             Output::Staged(frame) => transport.write_staged(out, frame),
         };
         if let Err(error) = result {

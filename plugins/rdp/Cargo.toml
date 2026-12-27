@@ -2,7 +2,7 @@
 name = "oxideterm-rdp-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.3.11"
+version = "0.3.12"
 
 [features]
 default = []
@@ -19,8 +19,8 @@ ironrdp-egfx = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37
 ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", default-features = false, features = ["native-tls"] }
 ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", features = ["reqwest"] }
 native-tls = { version = "0.2", features = ["vendored"] }
-oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e85f5bf67fa21d912fefb54b582c86cf92d3117" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ca0002111b9f0a4d7366e62256dbcf8a5cf96944" }
+oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "10cddedc058f988e4c19b01b825be3a007a8935d" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff" }
 sha2 = "0.10"
 smallvec = "1"
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }

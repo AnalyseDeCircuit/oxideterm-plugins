@@ -12,8 +12,11 @@ use super::remote_rdp_helper_graphics_diagnostics_enabled;
 const OPENH264_LIBRARY_PATH_ENV: &str = "OXIDETERM_OPENH264_LIBRARY";
 
 // ActiveStage owns surfaces, codec state, desktop composition and damage.
-// The handler only constrains negotiation to supported capabilities.
-pub(super) fn new_egfx_channel() -> GraphicsPipelineClient {
+// Surface coordinates are not desktop coordinates. Pass only a displacement
+// hint; the final desktop pixels must independently verify the operation.
+pub(super) fn new_egfx_channel(
+    scroll_hint: std::sync::Arc<std::sync::atomic::AtomicI32>,
+) -> GraphicsPipelineClient {
     let path = std::env::var_os(OPENH264_LIBRARY_PATH_ENV);
     let make_decoder = move || -> Option<Box<dyn H264Decoder>> {
         let path = path.as_deref()?;
@@ -29,16 +32,30 @@ pub(super) fn new_egfx_channel() -> GraphicsPipelineClient {
     let decoder = make_decoder();
     let handler = OxideTermGraphicsPipelineHandler {
         h264_available: decoder.is_some(),
+        scroll_hint,
     };
     GraphicsPipelineClient::new(Box::new(handler), decoder)
         .with_h264_decoder_factory(Box::new(make_decoder))
 }
 
 struct OxideTermGraphicsPipelineHandler {
+    scroll_hint: std::sync::Arc<std::sync::atomic::AtomicI32>,
     h264_available: bool,
 }
 
 impl GraphicsPipelineHandler for OxideTermGraphicsPipelineHandler {
+    fn on_surface_to_surface(&mut self, pdu: &ironrdp_egfx::pdu::SurfaceToSurfacePdu) {
+        if pdu.source_surface_id == pdu.destination_surface_id
+            && let [dst] = pdu.destination_points.as_slice()
+            && dst.x == pdu.source_rectangle.left
+        {
+            self.scroll_hint.store(
+                i32::from(pdu.source_rectangle.top) - i32::from(dst.y),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+
     fn capabilities(&self) -> Vec<CapabilitySet> {
         let mut capabilities = Vec::with_capacity(2);
         if self.h264_available {
@@ -88,7 +105,10 @@ mod tests {
                 ],
             ),
         ] {
-            let handler = OxideTermGraphicsPipelineHandler { h264_available };
+            let handler = OxideTermGraphicsPipelineHandler {
+                h264_available,
+                scroll_hint: Default::default(),
+            };
             assert_eq!(
                 handler.capabilities(),
                 expected,
