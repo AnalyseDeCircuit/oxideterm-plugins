@@ -30,7 +30,7 @@ use oxideterm_remote_desktop::{
     RemoteDesktopProtocol, RemoteDesktopRect, RemoteDesktopRemoteFileEntry,
     RemoteDesktopRemoteFileKind, RemoteDesktopSecret, RemoteDesktopServerCertificate,
     RemoteDesktopServerIdentityKind, RemoteDesktopSessionOptions, RemoteDesktopSessionStatus,
-    RemoteDesktopSize, RemoteDesktopWheelDelta, read_request_line, run_fake_backend_stdio,
+    RemoteDesktopSize, RemoteDesktopWheelDelta, read_request_line,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -329,14 +329,10 @@ fn run() -> Result<(), String> {
     let stdin = io::stdin();
     let mut reader = io::BufReader::new(stdin.lock());
     if args.iter().any(|arg| arg == "--fake") {
-        let stdout = io::stdout();
-        let mut writer = stdout.lock();
-        let mut backend = RemoteDesktopFakeBackend::new(RemoteDesktopProtocol::Vnc);
-
-        // The fake backend stays available for preview and deterministic tests.
-        run_fake_backend_stdio(&mut backend, &mut reader, &mut writer)
-            .map_err(|error| error.to_string())?;
-        return Ok(());
+        return event_writer::preview(
+            RemoteDesktopFakeBackend::new(RemoteDesktopProtocol::Vnc),
+            &mut reader,
+        );
     }
 
     run_real_vnc_stdio(&mut reader)
@@ -374,12 +370,12 @@ fn read_initial_request_line(
 }
 
 fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
-    let writer = SharedEventWriter::stdio();
     let diagnostics = VncDiagnostics::from_env();
-    let Some((first_request, disable_extended_clipboard)) = read_initial_request_line(reader)?
+    let Some((mut first_request, disable_extended_clipboard)) = read_initial_request_line(reader)?
     else {
         return Ok(());
     };
+    let writer = SharedEventWriter::stdio(&mut first_request);
     let RemoteDesktopHelperRequest::StartConnect {
         protocol,
         endpoint,
@@ -395,6 +391,7 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         session_options,
         monitor_layout,
         host_audio_routing,
+        frame_channel: _,
     } = first_request
     else {
         send_event(

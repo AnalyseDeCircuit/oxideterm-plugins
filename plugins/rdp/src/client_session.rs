@@ -1092,28 +1092,31 @@ pub(super) fn flush_rdp_graphics_updates(
     }
 
     let trace_id = frame_state.next_graphics_trace_id();
+    let size = remote_size_for_image(image);
+    let format = frame_format_for_image(image);
+    for &rect in &rects {
+        frame_state.graphics_diagnostics.record_dirty_update(
+            trace_id,
+            size,
+            rect,
+            rect.expected_len(format).unwrap_or_default(),
+        );
+    }
+    if let Some(frame) = output_tx.stager.try_stage(
+        size,
+        format,
+        frame_state.graphics_epoch,
+        Some(trace_id),
+        &rects,
+        image.data(),
+    ) {
+        return queue_rdp_delta(output_tx, ClientRdpOutput::Staged(frame), frame_state);
+    }
     let event = attach_graphics_metadata(
         accumulated_graphics_event(image, rects),
         frame_state.graphics_epoch,
         trace_id,
     );
-    if let RemoteDesktopHelperEvent::FrameUpdate { update } = &event {
-        frame_state.graphics_diagnostics.record_dirty_update(
-            trace_id,
-            update.size,
-            update.rect,
-            update.bytes.len(),
-        );
-    } else if let RemoteDesktopHelperEvent::FrameUpdateBatch { batch } = &event {
-        for update in &batch.updates {
-            frame_state.graphics_diagnostics.record_dirty_update(
-                trace_id,
-                update.size,
-                update.rect,
-                update.bytes.len(),
-            );
-        }
-    }
     send_client_rdp_graphics_event(output_tx, event, frame_state)
 }
 
@@ -1132,17 +1135,27 @@ pub(super) fn send_client_rdp_base_frame(
     }
     let trace_id = frame_state.next_graphics_trace_id();
     frame_state.graphics_accumulator.clear();
-    let event = attach_graphics_metadata(
-        base_frame_event(image),
+    let size = remote_size_for_image(image);
+    let rect = oxideterm_remote_desktop::RemoteDesktopRect::new(0, 0, size.width, size.height);
+    let output = match output_tx.stager.try_stage(
+        size,
+        frame_format_for_image(image),
         frame_state.graphics_epoch,
-        trace_id,
-    );
-    if let RemoteDesktopHelperEvent::Frame { frame } = &event {
-        frame_state
-            .graphics_diagnostics
-            .record_base_frame(trace_id, frame.size, frame.bytes.len());
-    }
-    match output_tx.try_send_graphics(ClientRdpOutput::Event(event)) {
+        Some(trace_id),
+        &[rect],
+        image.data(),
+    ) {
+        Some(frame) => ClientRdpOutput::Staged(frame),
+        None => ClientRdpOutput::Event(attach_graphics_metadata(
+            base_frame_event(image),
+            frame_state.graphics_epoch,
+            trace_id,
+        )),
+    };
+    frame_state
+        .graphics_diagnostics
+        .record_base_frame(trace_id, size, queued_pixels(&output));
+    match output_tx.try_send_graphics(output) {
         Ok(()) => {
             frame_state.pending_base_frame = false;
             frame_state.pending_base_frame_can_publish_ready = false;
@@ -1245,7 +1258,15 @@ pub(super) fn send_client_rdp_graphics_event(
         return Ok(());
     }
 
-    match output_tx.try_send_graphics(ClientRdpOutput::Event(event)) {
+    queue_rdp_delta(output_tx, ClientRdpOutput::Event(event), frame_state)
+}
+
+fn queue_rdp_delta(
+    output_tx: &ClientRdpOutputSender,
+    output: ClientRdpOutput,
+    frame_state: &mut ClientRdpFrameState,
+) -> SessionResult<()> {
+    match output_tx.try_send_graphics(output) {
         Ok(()) => Ok(()),
         Err(mpsc::TrySendError::Full(_)) => {
             // Dirty rectangles are relative to the UI's backing frame. If the

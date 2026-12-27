@@ -49,8 +49,12 @@ pub(super) fn run_rdp_worker(
             },
         )?;
 
-        let client =
-            start_client_rdp_session(&config, audio_routing.clone(), request_rx.waker())?;
+        let client = start_client_rdp_session(
+            &config,
+            audio_routing.clone(),
+            request_rx.waker(),
+            writer.stager().clone(),
+        )?;
         let read_only = config.read_only;
         let exit = run_client_rdp_loop(
             &writer,
@@ -113,13 +117,15 @@ pub(super) fn start_client_rdp_session(
     config: &RdpWorkerConfig,
     audio_routing: Option<oxideterm_pcm_audio::HostAudioRoutingBridge>,
     waker: Arc<RdpLoopWaker>,
+    stager: oxideterm_remote_desktop::graphics::FrameStager,
 ) -> Result<ClientRdpSession, String> {
     let mut client_config = build_client_rdp_config(config)?;
     client_config.audio_routing = audio_routing;
     let (input_tx, input_rx) = tokio_mpsc::unbounded_channel();
     let client_input_tx = input_tx.clone();
-    let (client_output_tx, client_output_rx) =
+    let (mut client_output_tx, client_output_rx) =
         client_rdp_output_channel_with_waker(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY, waker);
+    client_output_tx.stager = stager;
 
     let join_handle = thread::Builder::new()
         .name("oxideterm-rdp-client".to_string())

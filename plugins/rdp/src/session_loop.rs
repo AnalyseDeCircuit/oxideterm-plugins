@@ -150,6 +150,7 @@ pub(super) fn handle_client_rdp_output(
 ) -> Result<(), String> {
     match output {
         ClientRdpOutput::Event(event) => send_event(writer, event)?,
+        ClientRdpOutput::Staged(frame) => writer.send_staged(frame)?,
         ClientRdpOutput::ConnectionFailure(error) => {
             // Keep the typed connector error available until the helper event
             // is built; string messages are only the display surface, not the

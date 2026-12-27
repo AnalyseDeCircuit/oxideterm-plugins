@@ -1,7 +1,7 @@
 {
   "id": "com.oxideterm.remote-desktop.rdp",
   "name": "RDP",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "RDP connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
   "author": "OxideTerm",
   "license": "GPL-3.0-only",
@@ -37,6 +37,7 @@
         "rdpLaunchOptions": true,
         "rdpPrinter": true,
         "rdpSharedFolder": true,
+        "sharedFrames": true,
         "binaryFrames": true
       }
     }

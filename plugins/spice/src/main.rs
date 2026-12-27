@@ -4,7 +4,7 @@
 mod bridge;
 mod scancodes;
 
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, Write};
 
 use oxide_spice_helper_protocol::{HelperEvent, HelperHello, HelperRequest};
 use oxideterm_remote_desktop::{
@@ -29,23 +29,18 @@ fn main() {
 fn run() -> Result<(), String> {
     if std::env::args().any(|arg| arg == "--fake") {
         let stdin = io::stdin();
-        let stdout = io::stdout();
-        let mut backend = oxideterm_remote_desktop::RemoteDesktopFakeBackend::default();
-        return oxideterm_remote_desktop::run_fake_backend_stdio(
-            &mut backend,
+        return event_writer::preview(
+            oxideterm_remote_desktop::RemoteDesktopFakeBackend::default(),
             &mut BufReader::new(stdin.lock()),
-            &mut BufWriter::new(stdout.lock()),
-        )
-        .map(|_| ())
-        .map_err(|e| e.to_string());
+        );
     }
     let mut reader = BufReader::new(io::stdin());
-    let writer = EventWriter::stdio();
 
-    let Some(first) = read_request_line(&mut reader).map_err(|e| e.to_string())? else {
+    let Some(mut first) = read_request_line(&mut reader).map_err(|e| e.to_string())? else {
         return Ok(());
     };
 
+    let writer = EventWriter::stdio(&mut first);
     let (config, mut initial_password, needs_auth_challenge, host_audio_routing) = match first {
         RemoteDesktopHelperRequest::StartConnect {
             protocol,
@@ -225,6 +220,7 @@ async fn run_bridge_session(
 
     let (record_tx, mut record_rx) = mpsc::channel(8);
     let mut bridge = SpiceSessionBridge::new(config)
+        .with_frame_stager(writer.stager().clone())
         .with_host_audio_routing(audio_routing)
         .with_record_tx(record_tx);
 
@@ -262,6 +258,10 @@ async fn run_bridge_session(
                 for evt in host_evts {
                     send_event(&writer, evt)?;
                 }
+                // Connected and reset events must precede the replacement base.
+                if let Some(frame) = bridge.take_staged() {
+                    writer.send_staged(frame)?;
+                }
                 for sreq in spice_reqs {
                     if spice_req_tx.send(sreq).await.is_err() {
                         break;
@@ -278,6 +278,10 @@ async fn run_bridge_session(
                 let (host_evts, spice_reqs) = bridge.handle_spice_event(evt);
                 for hevt in host_evts {
                     send_event(&writer, hevt)?;
+                }
+                // Connected and reset events must precede the replacement base.
+                if let Some(frame) = bridge.take_staged() {
+                    writer.send_staged(frame)?;
                 }
                 for sreq in spice_reqs {
                     if spice_req_tx.send(sreq).await.is_err() {

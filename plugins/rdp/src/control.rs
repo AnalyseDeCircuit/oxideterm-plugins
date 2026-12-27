@@ -149,6 +149,7 @@ pub(super) fn forward_client_rdp_request(
         | RemoteDesktopHelperRequest::Close
         | RemoteDesktopHelperRequest::Reconnect
         | RemoteDesktopHelperRequest::MouseMove { .. }
+        | RemoteDesktopHelperRequest::RelativeMouseMove { .. }
         | RemoteDesktopHelperRequest::MouseButton { .. }
         | RemoteDesktopHelperRequest::Wheel { .. }
         | RemoteDesktopHelperRequest::Key { .. }

@@ -2,7 +2,7 @@
 name = "oxideterm-rdp-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.3.9"
+version = "0.3.10"
 
 [features]
 default = []
@@ -20,7 +20,7 @@ ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "0e4d
 ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "0e4d5f16b067a3d03da201f476d68cbda98e6b7d", features = ["reqwest"] }
 native-tls = { version = "0.2", features = ["vendored"] }
 oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e85f5bf67fa21d912fefb54b582c86cf92d3117" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "7a75357bfd7bd1955dcaa95bcfbc061f9b757143" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ca0002111b9f0a4d7366e62256dbcf8a5cf96944" }
 sha2 = "0.10"
 smallvec = "1"
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }

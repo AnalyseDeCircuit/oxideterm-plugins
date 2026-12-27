@@ -1078,15 +1078,44 @@ fn run_vnc_io_owner(
         if let Some(change) = framebuffer_change {
             session_state.store_size(framebuffer.width as u16, framebuffer.height as u16);
             let framebuffer_resized = old_size != (framebuffer.width, framebuffer.height);
-            let frame_event = vnc_frame_event_for_change(
-                &framebuffer,
-                change,
-                &mut sent_initial_frame,
-                session_state.take_base_frame_request(),
-            );
-            record_vnc_frame_diagnostics(&mut counters, diagnostics, &frame_event, summary);
+            let force_base = session_state.take_base_frame_request();
+            let size = RemoteDesktopSize {
+                width: framebuffer.width,
+                height: framebuffer.height,
+            };
+            let staged = if force_base
+                || !sent_initial_frame
+                || matches!(change, VncFramebufferChange::Full)
+            {
+                // Keep the RFB backing for CopyRect, but do not clone a full
+                // desktop just to cross the helper output queue.
+                event_writer.stager().try_stage(
+                    size,
+                    RemoteDesktopFrameFormat::Bgra8,
+                    0,
+                    None,
+                    &[RemoteDesktopRect::new(0, 0, size.width, size.height)],
+                    &framebuffer.bgra,
+                )
+            } else {
+                None
+            };
             if active_generation.load(Ordering::Acquire) == generation {
-                if send_event(&event_writer, frame_event).is_err() {
+                let result = if let Some(frame) = staged {
+                    sent_initial_frame = true;
+                    record_vnc_base(&mut counters, diagnostics, size, summary);
+                    event_writer.send_staged(frame)
+                } else {
+                    let event = vnc_frame_event_for_change(
+                        &framebuffer,
+                        change,
+                        &mut sent_initial_frame,
+                        force_base,
+                    );
+                    record_vnc_frame_diagnostics(&mut counters, diagnostics, &event, summary);
+                    send_event(&event_writer, event)
+                };
+                if result.is_err() {
                     break;
                 }
             }
@@ -1370,19 +1399,17 @@ mod io_owner_tests {
     }
 }
 
-fn record_vnc_frame_diagnostics(
+fn record_vnc_base(
     counters: &mut VncReaderDiagnosticsCounters,
     diagnostics: VncDiagnostics,
-    event: &RemoteDesktopHelperEvent,
+    size: RemoteDesktopSize,
     summary: VncServerEventSummary,
 ) {
-    match event {
-        RemoteDesktopHelperEvent::Frame { frame } => {
-            counters.helper_frames = counters.helper_frames.saturating_add(1);
-            diagnostics.log(format!(
+    counters.helper_frames = counters.helper_frames.saturating_add(1);
+    diagnostics.log(format!(
                 "frame kind=base size={}x{} helper_frames={} helper_updates={} server_messages={} dirty_rects_total={} dirty_rects_batch={} dirty_pixels={} side_events={}",
-                frame.size.width,
-                frame.size.height,
+                size.width,
+                size.height,
                 counters.helper_frames,
                 counters.helper_frame_updates,
                 counters.server_messages,
@@ -1391,6 +1418,17 @@ fn record_vnc_frame_diagnostics(
                 counters.dirty_pixels,
                 counters.helper_side_events
             ));
+}
+
+fn record_vnc_frame_diagnostics(
+    counters: &mut VncReaderDiagnosticsCounters,
+    diagnostics: VncDiagnostics,
+    event: &RemoteDesktopHelperEvent,
+    summary: VncServerEventSummary,
+) {
+    match event {
+        RemoteDesktopHelperEvent::Frame { frame } => {
+            record_vnc_base(counters, diagnostics, frame.size, summary);
         }
         RemoteDesktopHelperEvent::FrameUpdate { update } => {
             counters.helper_frame_updates = counters.helper_frame_updates.saturating_add(1);

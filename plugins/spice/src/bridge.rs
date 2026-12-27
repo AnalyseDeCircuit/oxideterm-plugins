@@ -391,6 +391,8 @@ struct SpiceRecordChannel {
 
 pub(crate) struct SpiceSessionBridge {
     config: SpiceConnectConfig,
+    stager: oxideterm_remote_desktop::graphics::FrameStager,
+    staged: Option<oxideterm_remote_desktop::graphics::StagedFrame>,
     encrypted: bool,
     negotiated: Option<NegotiatedCapabilities>,
     announced_connected: bool,
@@ -443,6 +445,8 @@ impl SpiceSessionBridge {
             || !spice.tls_ciphers.trim().is_empty();
         Self {
             config,
+            stager: Default::default(),
+            staged: None,
             encrypted,
             negotiated: None,
             announced_connected: false,
@@ -490,6 +494,20 @@ impl SpiceSessionBridge {
     pub(crate) fn with_record_tx(mut self, tx: TokioSender<CapturedPacket>) -> Self {
         self.record_tx = Some(tx);
         self
+    }
+
+    pub(crate) fn with_frame_stager(
+        mut self,
+        stager: oxideterm_remote_desktop::graphics::FrameStager,
+    ) -> Self {
+        self.stager = stager;
+        self
+    }
+
+    pub(crate) fn take_staged(
+        &mut self,
+    ) -> Option<oxideterm_remote_desktop::graphics::StagedFrame> {
+        self.staged.take()
     }
 
     fn compute_display_layout(&self) -> DisplayLayout {
@@ -558,6 +576,31 @@ impl SpiceSessionBridge {
         let placements = &self.layout.2;
         let graphics_epoch = self.desktop_epoch;
         if placements.is_empty() || size.width == 0 || size.height == 0 {
+            return None;
+        }
+        self.staged = if placements.len() == 1 {
+            self.stager.try_stage(
+                size,
+                RemoteDesktopFrameFormat::Bgra8,
+                graphics_epoch,
+                None,
+                &[RemoteDesktopRect::new(0, 0, size.width, size.height)],
+                &self.displays[&placements[0].0].pixels,
+            )
+        } else {
+            self.stager.try_composite(
+                size,
+                graphics_epoch,
+                placements.iter().filter_map(|&(id, x, y, width, height)| {
+                    Some((
+                        RemoteDesktopRect::new(x, y, width, height),
+                        self.displays.get(&id)?.pixels.as_slice(),
+                    ))
+                }),
+            )
+        };
+        if self.staged.is_some() {
+            self.last_published_frame = Some((size.width, size.height, graphics_epoch));
             return None;
         }
         let composite = if placements.len() == 1 {

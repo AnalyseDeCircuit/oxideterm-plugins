@@ -1,7 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use oxideterm_remote_desktop::{RemoteDesktopHelperEvent as Event, write_event_line};
+use oxideterm_remote_desktop::{
+    RemoteDesktopHelperEvent as Event, RemoteDesktopHelperRequest as Request,
+    graphics::{FrameStager, SharedFrameWriter, StagedFrame},
+};
 use std::{
     collections::VecDeque,
     io::{self, BufWriter},
@@ -21,9 +24,30 @@ pub(crate) fn pixels(event: &Event) -> usize {
     }
 }
 
+enum Output {
+    Owned(Event),
+    Staged(StagedFrame),
+}
+
+impl Output {
+    fn pixels(&self) -> usize {
+        match self {
+            Self::Owned(event) => pixels(event),
+            Self::Staged(frame) => frame.byte_len(),
+        }
+    }
+
+    fn is_base(&self) -> bool {
+        match self {
+            Self::Staged(frame) => frame.is_base(),
+            Self::Owned(event) => matches!(event, Event::Frame { .. }),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Queue {
-    frames: VecDeque<Event>,
+    frames: VecDeque<Output>,
     bytes: usize,
     depth: usize,
     closed: bool,
@@ -33,6 +57,7 @@ struct Queue {
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 
 struct Owner {
+    stager: FrameStager,
     shared: Shared,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -52,18 +77,23 @@ impl Drop for Owner {
 pub(crate) struct SharedEventWriter(Arc<Owner>);
 
 impl SharedEventWriter {
-    pub(crate) fn stdio() -> Self {
+    pub(crate) fn stdio(first: &mut Request) -> Self {
+        // SAFETY: called only with the initial stdin request from the launcher,
+        // before starting the protocol engine or reading any server input.
+        let transport = unsafe { SharedFrameWriter::from_start(first) };
+        let stager = transport.stager();
         let shared = Shared::default();
         let queue = shared.clone();
         let worker = thread::Builder::new()
             .name("desktop-stdout".into())
             .spawn(move || {
                 let mut out = BufWriter::with_capacity(256 * 1024, io::stdout());
-                drain(&queue, &mut out);
+                drain(&queue, &mut out, transport);
             })
             .expect("start desktop stdout writer");
         Self(Arc::new(Owner {
             shared,
+            stager,
             worker: Some(worker),
         }))
     }
@@ -72,6 +102,7 @@ impl SharedEventWriter {
     pub(crate) fn inert_for_tests() -> Self {
         Self(Arc::new(Owner {
             shared: Shared::default(),
+            stager: FrameStager::default(),
             worker: None,
         }))
     }
@@ -85,9 +116,21 @@ impl SharedEventWriter {
             .depth
     }
 
+    pub(crate) fn stager(&self) -> &FrameStager {
+        &self.0.stager
+    }
+
+    pub(crate) fn send_staged(&self, frame: StagedFrame) -> Result<(), String> {
+        self.enqueue(Output::Staged(frame))
+    }
+
     pub(crate) fn send(&self, event: Event) -> Result<(), String> {
+        self.enqueue(Output::Owned(event))
+    }
+
+    fn enqueue(&self, event: Output) -> Result<(), String> {
         let (lock, wake) = &*self.0.shared;
-        let size = pixels(&event);
+        let size = event.pixels();
         let mut retired = Vec::new();
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -95,15 +138,16 @@ impl SharedEventWriter {
                 return Err(error.clone());
             }
             // Never move an update across a control barrier or an overlapping delta.
-            if matches!(event, Event::Frame { .. }) {
-                while q.frames.back().is_some_and(|old| pixels(old) != 0) {
+            if event.is_base() {
+                while q.frames.back().is_some_and(|old| old.pixels() != 0) {
                     let old = q.frames.pop_back().unwrap();
-                    q.bytes -= pixels(&old);
+                    q.bytes -= old.pixels();
                     q.depth -= 1;
                     retired.push(old);
                 }
-            } else if let Event::FrameUpdate { update } = &event
-                && let Some(Event::FrameUpdate { update: previous }) = q.frames.back()
+            } else if let Output::Owned(Event::FrameUpdate { update }) = &event
+                && let Some(Output::Owned(Event::FrameUpdate { update: previous })) =
+                    q.frames.back()
                 && size != 0
                 && !previous.bytes.is_empty()
                 && previous.rect == update.rect
@@ -112,7 +156,7 @@ impl SharedEventWriter {
                 && previous.format == update.format
             {
                 let old = q.frames.pop_back().unwrap();
-                q.bytes -= pixels(&old);
+                q.bytes -= old.pixels();
                 q.depth -= 1;
                 retired.push(old);
             }
@@ -134,11 +178,36 @@ impl SharedEventWriter {
     }
 }
 
+/// Exercise the same startup and ordered writer as a live session without
+/// opening a network connection or asking the host for credentials.
+pub(crate) fn preview(
+    mut backend: oxideterm_remote_desktop::RemoteDesktopFakeBackend,
+    reader: &mut impl io::BufRead,
+) -> Result<(), String> {
+    use oxideterm_remote_desktop::read_request_line;
+    let Some(mut first) = read_request_line(reader).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let writer = SharedEventWriter::stdio(&mut first);
+    let mut next = Some(first);
+    while let Some(request) = next {
+        let close = matches!(request, Request::Close);
+        for event in backend.handle_request(request) {
+            writer.send(event)?;
+        }
+        if close {
+            break;
+        }
+        next = read_request_line(reader).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub(crate) fn send_event(writer: &SharedEventWriter, event: Event) -> Result<(), String> {
     writer.send(event)
 }
 
-fn drain(shared: &Shared, out: &mut impl io::Write) {
+fn drain(shared: &Shared, out: &mut impl io::Write, mut transport: SharedFrameWriter) {
     let (lock, wake) = &**shared;
     loop {
         let event = {
@@ -149,13 +218,17 @@ fn drain(shared: &Shared, out: &mut impl io::Write) {
             let Some(event) = q.frames.pop_front() else {
                 return;
             };
-            let size = pixels(&event);
+            let size = event.pixels();
             q.bytes -= size;
             q.depth -= usize::from(size > 0);
             event
         };
         wake.notify_all();
-        if let Err(error) = write_event_line(out, &event) {
+        let result = match event {
+            Output::Owned(event) => transport.write(out, &event),
+            Output::Staged(frame) => transport.write_staged(out, frame),
+        };
+        if let Err(error) = result {
             let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
             q.failure = Some(format!("desktop event write failed: {error}"));
             q.depth = 0;
@@ -201,7 +274,7 @@ mod tests {
         writer.send(dirty_update_at(5)).unwrap();
         writer.0.shared.0.lock().unwrap().closed = true;
         let mut out = Vec::new();
-        drain(&writer.0.shared, &mut out);
+        drain(&writer.0.shared, &mut out, SharedFrameWriter::default());
         let mut input = out.as_slice();
         for expected in [dirty_update_at(3), Event::CursorHidden, dirty_update_at(5)] {
             assert_eq!(
@@ -211,7 +284,11 @@ mod tests {
         }
         let writer = SharedEventWriter::inert_for_tests();
         writer.send(dirty_update_at(3)).unwrap();
-        drain(&writer.0.shared, &mut &mut [][..]);
+        drain(
+            &writer.0.shared,
+            &mut &mut [][..],
+            SharedFrameWriter::default(),
+        );
         assert!(writer.send(dirty_update_at(5)).is_err());
     }
 
@@ -232,7 +309,9 @@ mod tests {
         {
             let queue = queue.lock().unwrap();
             assert_eq!(queue.frames.len(), 33);
-            let Some(RemoteDesktopHelperEvent::FrameUpdate { update }) = queue.frames.back() else {
+            let Some(Output::Owned(RemoteDesktopHelperEvent::FrameUpdate { update })) =
+                queue.frames.back()
+            else {
                 panic!("expected the newest sparse update");
             };
             assert_eq!(update.rect, RemoteDesktopRect::new(99, 0, 1, 1));
@@ -254,7 +333,8 @@ mod tests {
 
         let queue = queue.lock().unwrap();
         assert_eq!(queue.frames.len(), 1);
-        let Some(RemoteDesktopHelperEvent::Frame { frame }) = queue.frames.front() else {
+        let Some(Output::Owned(RemoteDesktopHelperEvent::Frame { frame })) = queue.frames.front()
+        else {
             panic!("expected the replacement base frame");
         };
         assert_eq!(

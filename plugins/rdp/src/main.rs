@@ -69,7 +69,7 @@ use oxideterm_remote_desktop::{
     RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopLockKeys,
     RemoteDesktopMonitorLayout, RemoteDesktopMouseButtonState, RemoteDesktopProtocol,
     RemoteDesktopRdpNetworkProfile, RemoteDesktopSecret, RemoteDesktopSessionOptions,
-    RemoteDesktopSessionStatus, RemoteDesktopSize, read_request_line, run_fake_backend_stdio,
+    RemoteDesktopSessionStatus, RemoteDesktopSize, read_request_line,
 };
 use sha2::{Digest as _, Sha256};
 use smallvec::SmallVec;
@@ -180,24 +180,21 @@ fn run() -> Result<(), String> {
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     if args.iter().any(|arg| arg == "--fake") {
-        let stdout = io::stdout();
-        let mut writer = stdout.lock();
-        let mut backend = RemoteDesktopFakeBackend::new(RemoteDesktopProtocol::Rdp);
-
-        // The fake backend stays available for previews and deterministic tests.
-        run_fake_backend_stdio(&mut backend, &mut reader, &mut writer)
-            .map_err(|error| error.to_string())?;
-        return Ok(());
+        return event_writer::preview(
+            RemoteDesktopFakeBackend::new(RemoteDesktopProtocol::Rdp),
+            &mut reader,
+        );
     }
 
     run_real_rdp_stdio(&mut reader)
 }
 
 fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
-    let writer = SharedEventWriter::stdio();
-    let Some(first_request) = read_request_line(reader).map_err(|error| error.to_string())? else {
+    let Some(mut first_request) = read_request_line(reader).map_err(|error| error.to_string())?
+    else {
         return Ok(());
     };
+    let writer = SharedEventWriter::stdio(&mut first_request);
     let RemoteDesktopHelperRequest::StartConnect {
         protocol,
         endpoint,
@@ -213,6 +210,7 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         session_options,
         monitor_layout,
         host_audio_routing,
+        frame_channel: _,
     } = first_request
     else {
         send_event(
@@ -406,6 +404,7 @@ fn rdp_request_channel() -> (RdpRequestSender, RdpRequestReceiver) {
 
 #[derive(Clone)]
 struct ClientRdpOutputSender {
+    stager: oxideterm_remote_desktop::graphics::FrameStager,
     control_tx: mpsc::Sender<ClientRdpOutput>,
     graphics_tx: ClientRdpGraphicsSender,
     // Declared last so control/graphics senders disconnect before waking the loop.
@@ -426,6 +425,7 @@ struct GraphicsBacklog {
 fn queued_pixels(output: &ClientRdpOutput) -> usize {
     match output {
         ClientRdpOutput::Event(event) => event_writer::pixels(event),
+        ClientRdpOutput::Staged(frame) => frame.byte_len(),
         _ => 0,
     }
 }
@@ -557,6 +557,7 @@ fn client_rdp_output_channel_with_waker(
     });
     (
         ClientRdpOutputSender {
+            stager: Default::default(),
             control_tx,
             graphics_tx: ClientRdpGraphicsSender {
                 inner: graphics.clone(),
@@ -571,10 +572,11 @@ fn client_rdp_output_channel_with_waker(
 }
 
 fn client_rdp_output_is_base_frame(output: &ClientRdpOutput) -> bool {
-    matches!(
-        output,
-        ClientRdpOutput::Event(RemoteDesktopHelperEvent::Frame { .. })
-    )
+    match output {
+        ClientRdpOutput::Staged(frame) => frame.is_base(),
+        ClientRdpOutput::Event(RemoteDesktopHelperEvent::Frame { .. }) => true,
+        _ => false,
+    }
 }
 
 fn native_rdp_desktop_ready_events(size: RemoteDesktopSize) -> [RemoteDesktopHelperEvent; 2] {
@@ -622,6 +624,7 @@ impl ClientRdpRequestCoalescer {
 #[derive(Debug)]
 enum ClientRdpOutput {
     Event(RemoteDesktopHelperEvent),
+    Staged(oxideterm_remote_desktop::graphics::StagedFrame),
     ConnectionFailure(connector::ConnectorError),
     ProtocolFailure(String),
     SessionFailure {

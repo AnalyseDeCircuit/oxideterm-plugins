@@ -2,7 +2,7 @@
 name = "oxideterm-spice-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.1.8"
+version = "0.1.9"
 
 [features]
 default = []
@@ -13,7 +13,7 @@ video-vpx = ["oxide-spice-helper/video-vpx"]
 oxide-spice-helper = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "ef561f018acaa424460692345d1d8bd6fd13e42e", default-features = false, features = ["tls-ring", "webdav"] }
 oxide-spice-helper-protocol = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "ef561f018acaa424460692345d1d8bd6fd13e42e" }
 oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e85f5bf67fa21d912fefb54b582c86cf92d3117" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4130c6e8871d84b081e239262b7047c4c538b390" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ca0002111b9f0a4d7366e62256dbcf8a5cf96944" }
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "macros"] }
 
 [workspace]
