@@ -2,18 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
-import { hostTargetTriple, resolveRustBuildTarget } from './target-platform.mjs';
+import { resolveRemoteDesktopTarget } from './target-platform.mjs';
 
 const repository = path.resolve(import.meta.dirname, '..');
 const plugin = process.argv[2];
 if (!['rdp', 'vnc', 'mosh', 'spice', 'et'].includes(plugin)) throw new Error('Choose rdp, vnc, mosh, spice or et');
 const root = path.join(repository, 'plugins', plugin);
-const hostTarget = hostTargetTriple();
-if (!hostTarget) throw new Error('Unsupported native runner');
-const toolchain = `+1.97.0-${hostTarget}`;
-const { target, isCross, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRustBuildTarget(['REMOTE_DESKTOP_TARGET'], toolchain);
-if (!isCross) {
-  execFileSync('cargo', [toolchain, 'test', '--locked'], { cwd: root, env, stdio: 'inherit' });
+const { target, toolchain, canRun, isWindows, cargoTargetArgs, releaseSubdir, env } = resolveRemoteDesktopTarget();
+if (canRun) {
+  execFileSync('cargo', [toolchain, 'test', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
 }
 execFileSync('cargo', [toolchain, 'build', '--release', '--locked', ...cargoTargetArgs], { cwd: root, env, stdio: 'inherit' });
 const metadata = JSON.parse(execFileSync('cargo', [toolchain, 'metadata', '--locked', '--format-version', '1', '--filter-platform', target], {

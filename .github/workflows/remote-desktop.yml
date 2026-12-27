@@ -23,8 +23,8 @@ jobs:
       matrix:
         plugin: ${{ fromJSON(startsWith(github.ref, 'refs/tags/rdp-v') && '["rdp"]' || startsWith(github.ref, 'refs/tags/vnc-v') && '["vnc"]' || startsWith(github.ref, 'refs/tags/mosh-v') && '["mosh"]' || startsWith(github.ref, 'refs/tags/spice-v') && '["spice"]' || startsWith(github.ref, 'refs/tags/et-v') && '["et"]' || inputs.plugin == 'rdp' && '["rdp"]' || inputs.plugin == 'vnc' && '["vnc"]' || inputs.plugin == 'mosh' && '["mosh"]' || inputs.plugin == 'spice' && '["spice"]' || inputs.plugin == 'et' && '["et"]' || '["rdp","vnc","mosh","spice","et"]') }}
         platform:
-          - { os: macos-15, arch: arm64, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, arch: x64, target: x86_64-apple-darwin }
+          - { os: macos-26, arch: arm64, target: aarch64-apple-darwin }
+          - { os: macos-26, arch: arm64, host: aarch64-apple-darwin, target: x86_64-apple-darwin }
           - { os: ubuntu-22.04, arch: x64, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-22.04-arm, arch: arm64, target: aarch64-unknown-linux-gnu }
           - { os: windows-2022, arch: x64, target: x86_64-pc-windows-msvc }
@@ -32,14 +32,18 @@ jobs:
     runs-on: ${{ matrix.platform.os }}
     env:
       REMOTE_DESKTOP_TARGET: ${{ matrix.platform.target }}
+      RUST_HOST: ${{ matrix.platform.host || matrix.platform.target }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           architecture: ${{ matrix.platform.arch }}
-      - run: rustup toolchain install 1.97.0-${{ matrix.platform.target }} --profile minimal
-      - run: rustup default 1.97.0-${{ matrix.platform.target }}
+      - name: Check Rosetta for Intel tests
+        if: matrix.platform.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true
+      - run: rustup toolchain install 1.97.0-${{ env.RUST_HOST }} --profile minimal --target ${{ matrix.platform.target }}
+      - run: rustup default 1.97.0-${{ env.RUST_HOST }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libssl-dev libdbus-1-dev pkg-config cmake perl
@@ -56,11 +60,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: plugins/${{ matrix.plugin }}
+          key: ${{ matrix.platform.target }}
       - run: npm ci --ignore-scripts
       - if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-plugin.mjs prepare plugins/${{ matrix.plugin }}
       - run: node scripts/build-remote-desktop.mjs ${{ matrix.plugin }}
-      - name: Verify native package
+      - name: Verify packaged helper
         shell: bash
         run: |
           if [ "${{ matrix.plugin }}" = "mosh" ]; then

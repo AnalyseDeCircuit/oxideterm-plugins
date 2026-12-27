@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -81,7 +82,7 @@ export function resolveScriptPackageTarget(envVarNames = []) {
   };
 }
 
-export function resolveRustBuildTarget(envVarNames = [], toolchainArg = null) {
+export function resolveRustBuildTarget(envVarNames = [], toolchainArg = null, options) {
   const hostTarget = hostTargetTriple();
   if (!hostTarget) throw new Error('Unsupported runner platform');
   const rustcArgs = toolchainArg ? [toolchainArg, '-vV'] : ['-vV'];
@@ -89,14 +90,18 @@ export function resolveRustBuildTarget(envVarNames = [], toolchainArg = null) {
   if (!rustHost || rustHost !== hostTarget) {
     throw new Error(`Rust host ${rustHost ?? 'unknown'} does not match runner ${hostTarget}`);
   }
-  const requested = requestedTargetTriple(envVarNames);
-  const target = requested ?? hostTarget;
+  return rustBuildPlan(hostTarget, requestedTargetTriple(envVarNames) ?? hostTarget, options);
+}
+
+export function rustBuildPlan(hostTarget, target, { allowDarwinX64 = false } = {}) {
   const isCross = target !== hostTarget;
-  if (isCross && !(hostTarget === 'x86_64-unknown-linux-gnu' && target in CROSS_LINUX_TARGETS)) {
+  const darwinX64 = allowDarwinX64 && hostTarget === 'aarch64-apple-darwin' && target === 'x86_64-apple-darwin';
+  const linuxCross = hostTarget === 'x86_64-unknown-linux-gnu' && Object.hasOwn(CROSS_LINUX_TARGETS, target);
+  if (isCross && !linuxCross && !darwinX64) {
     throw new Error(`Unsupported cross-compilation target ${target} on ${hostTarget}`);
   }
   const env = { ...process.env };
-  if (isCross) {
+  if (linuxCross) {
     const cross = CROSS_LINUX_TARGETS[target];
     if (!env[cross.linkerEnv]) env[cross.linkerEnv] = cross.linker;
   }
@@ -104,11 +109,34 @@ export function resolveRustBuildTarget(envVarNames = [], toolchainArg = null) {
     target,
     hostTarget,
     isCross,
+    canRun: !isCross || darwinX64,
     isWindows: target.endsWith('-windows-msvc'),
     cargoTargetArgs: isCross ? ['--target', target] : [],
     releaseSubdir: isCross ? path.join(target, 'release') : 'release',
     env,
   };
+}
+
+export function resolveRemoteDesktopTarget() {
+  const toolchain = `+1.97.0-${hostTargetTriple()}`;
+  return {
+    toolchain,
+    ...resolveRustBuildTarget(['REMOTE_DESKTOP_TARGET'], toolchain, { allowDarwinX64: true }),
+  };
+}
+
+export function verifyRemoteDesktopBinary(executable, archive) {
+  const { target, canRun } = resolveRemoteDesktopTarget();
+  assert.ok(archive.endsWith(`-${target}.zip`), `Expected a package for ${target}, got ${archive}`);
+  if (target.endsWith('-apple-darwin')) {
+    // Rosetta can run either slice, so a passing smoke test alone cannot verify the package architecture.
+    const arch = execFileSync('lipo', ['-archs', executable], { encoding: 'utf8' }).trim();
+    assert.equal(arch, target === 'x86_64-apple-darwin' ? 'x86_64' : 'arm64', archive);
+  } else if (!canRun) {
+    assertElfBinaryMatchesTarget(fs.readFileSync(executable), target);
+    console.log(`Verified cross-compiled ELF package ${archive}`);
+  }
+  return { canRun };
 }
 
 export function assertElfBinaryMatchesTarget(bytes, target) {
