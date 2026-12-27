@@ -850,7 +850,7 @@
     {
       "id": "com.oxideterm.remote-desktop.rdp",
       "listedAt": "2026-10-05T16:07:35.000Z",
-      "latestReleaseAt": "2026-12-27T09:40:15Z",
+      "latestReleaseAt": "2026-12-27T14:17:50Z",
       "name": "RDP",
       "description": "RDP connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
       "author": "OxideTerm",
@@ -860,15 +860,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-27T09:40:15Z",
-      "version": "0.3.11",
+      "updatedAt": "2026-12-27T14:17:50Z",
+      "version": "0.3.12",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/0c0ab2748c9f1e53eb758c9941417de7bdf617fc6d72e0ce9090b6c20daeed9f.json",
-        "checksum": "sha256:0c0ab2748c9f1e53eb758c9941417de7bdf617fc6d72e0ce9090b6c20daeed9f",
-        "size": 44275
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.rdp/54a205fd2e51fdfff092bc35034331ae96d34f45dc649befe8988b08343af5ac.json",
+        "checksum": "sha256:54a205fd2e51fdfff092bc35034331ae96d34f45dc649befe8988b08343af5ac",
+        "size": 47147
       }
     },
     {
@@ -1915,17 +1915,17 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-27T06:20:11Z",
+      "updatedAt": "2026-12-27T14:16:26Z",
       "listedAt": "2026-11-30T10:42:48.553Z",
-      "latestReleaseAt": "2026-12-27T06:20:11Z",
-      "version": "0.1.9",
+      "latestReleaseAt": "2026-12-27T14:16:26Z",
+      "version": "0.1.10",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/701fb8fa5090bad179621c267efdbfee5211d8acbe822c792247faad970eaf00.json",
-        "checksum": "sha256:701fb8fa5090bad179621c267efdbfee5211d8acbe822c792247faad970eaf00",
-        "size": 24328
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.spice/7b060ce55df5cdf20e04ca171c4744ca9ea51f771cdf309758623e1c0b1fe67f.json",
+        "checksum": "sha256:7b060ce55df5cdf20e04ca171c4744ca9ea51f771cdf309758623e1c0b1fe67f",
+        "size": 27232
       }
     },
     {
