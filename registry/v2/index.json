@@ -826,7 +826,7 @@
     {
       "id": "com.oxideterm.remote-desktop.vnc",
       "listedAt": "2026-10-05T15:46:16.000Z",
-      "latestReleaseAt": "2026-12-26T05:51:36Z",
+      "latestReleaseAt": "2026-12-27T06:21:29Z",
       "name": "VNC",
       "description": "VNC connections using OxideTerm's native viewer, clipboard, audio and SSH gateways.",
       "author": "OxideTerm",
@@ -836,15 +836,15 @@
       "tags": [
         "remote-connections"
       ],
-      "updatedAt": "2026-12-26T05:51:36Z",
-      "version": "0.2.8",
+      "updatedAt": "2026-12-27T06:21:29Z",
+      "version": "0.2.9",
       "engines": {
         "oxideterm": ">=2.4.3"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/c785967ec16ce7b9e905d9f2ad2b3ae20dd628f5a31aeaa42d405d5d70262169.json",
-        "checksum": "sha256:c785967ec16ce7b9e905d9f2ad2b3ae20dd628f5a31aeaa42d405d5d70262169",
-        "size": 28315
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.remote-desktop.vnc/7d3e66c11448623f9244896fccfd4dffef18735fcb233083ea5612ccfdb9be10.json",
+        "checksum": "sha256:7d3e66c11448623f9244896fccfd4dffef18735fcb233083ea5612ccfdb9be10",
+        "size": 31170
       }
     },
     {
