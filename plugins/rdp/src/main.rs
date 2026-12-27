@@ -266,6 +266,9 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
     );
 
     while let Some(request) = read_request_line(reader).map_err(|error| error.to_string())? {
+        if event_writer::video_request(&request) {
+            continue;
+        }
         if let RemoteDesktopHelperRequest::AudioRoutingReady { generation } = request {
             if let Some(bridge) = audio_routing.as_ref() {
                 bridge.notify_ready(generation);

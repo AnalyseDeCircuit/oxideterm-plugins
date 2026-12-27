@@ -268,16 +268,18 @@ pub(crate) fn map_compression(
 pub(crate) fn map_video_codecs(
     value: RemoteDesktopSpiceVideoCodec,
 ) -> Option<Vec<HelperVideoCodec>> {
+    use oxide_spice_helper::{SpiceVideoCodec as Codec, supports_video_codec};
+
     match value {
         RemoteDesktopSpiceVideoCodec::Auto => None,
         RemoteDesktopSpiceVideoCodec::Mjpeg => Some(vec![HelperVideoCodec::Mjpeg]),
-        RemoteDesktopSpiceVideoCodec::Vp8 if cfg!(feature = "video-vpx") => {
+        RemoteDesktopSpiceVideoCodec::Vp8 if supports_video_codec(Codec::Vp8) => {
             Some(vec![HelperVideoCodec::Vp8])
         }
-        RemoteDesktopSpiceVideoCodec::H264 if cfg!(feature = "video-h264") => {
+        RemoteDesktopSpiceVideoCodec::H264 if supports_video_codec(Codec::H264) => {
             Some(vec![HelperVideoCodec::H264])
         }
-        RemoteDesktopSpiceVideoCodec::Vp9 if cfg!(feature = "video-vpx") => {
+        RemoteDesktopSpiceVideoCodec::Vp9 if supports_video_codec(Codec::Vp9) => {
             Some(vec![HelperVideoCodec::Vp9])
         }
         _ => {
@@ -339,9 +341,24 @@ const SPICE_MAX_CONCURRENT_UPLOADS: usize = 4;
 type DisplayLayout = (u32, u32, Vec<(u8, u32, u32, u32, u32)>);
 
 struct SpiceDisplaySurface {
+    native: Option<Arc<oxideterm_video_decoder::Canvas>>,
     width: u32,
     height: u32,
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
+}
+
+impl SpiceDisplaySurface {
+    fn restore(&mut self) -> bool {
+        let Some(source) = &self.native else {
+            return true;
+        };
+        let Ok(pixels) = source.pixels(true) else {
+            return false;
+        };
+        self.pixels = Arc::new(pixels);
+        self.native = None;
+        true
+    }
 }
 
 struct QueuedSpiceUpload {
@@ -578,13 +595,47 @@ impl SpiceSessionBridge {
         if placements.is_empty() || size.width == 0 || size.height == 0 {
             return None;
         }
+        if self.displays.values().any(|s| s.native.is_some()) {
+            let staged = if let [(id, 0, 0, _, _)] = placements.as_slice() {
+                self.displays
+                    .get(id)?
+                    .native
+                    .as_ref()?
+                    .stage(&self.stager, graphics_epoch, None)
+            } else {
+                let mut canvas = oxideterm_video_decoder::Canvas::black(size)?;
+                let complete = placements.iter().all(|&(id, x, y, w, h)| {
+                    self.displays.get(&id).is_some_and(|s| {
+                        let rect = RemoteDesktopRect::new(x, y, w, h);
+                        match &s.native {
+                            Some(source) => canvas.overlay(rect, source, 0, 0),
+                            None => canvas.upload(rect, s.pixels.clone()),
+                        }
+                    })
+                });
+                if complete {
+                    canvas.stage(&self.stager, graphics_epoch, None)
+                } else {
+                    None
+                }
+            };
+            if let Some(frame) = staged {
+                self.staged = Some(frame);
+                self.last_published_frame = Some((size.width, size.height, graphics_epoch));
+                return None;
+            }
+            if !self.displays.values_mut().all(SpiceDisplaySurface::restore) {
+                self.awaiting_base = true;
+                self.last_published_frame = None;
+                return Some(RemoteDesktopHelperEvent::FrameStreamReset { graphics_epoch });
+            }
+        }
         self.staged = if placements.len() == 1 {
-            self.stager.try_stage(
+            self.stager.try_stage_desktop(
                 size,
                 RemoteDesktopFrameFormat::Bgra8,
                 graphics_epoch,
                 None,
-                &[RemoteDesktopRect::new(0, 0, size.width, size.height)],
                 &self.displays[&placements[0].0].pixels,
             )
         } else {
@@ -604,7 +655,7 @@ impl SpiceSessionBridge {
             return None;
         }
         let composite = if placements.len() == 1 {
-            self.displays[&placements[0].0].pixels.clone()
+            (*self.displays[&placements[0].0].pixels).clone()
         } else {
             let total_bytes = (size.width as usize)
                 .checked_mul(size.height as usize)?
@@ -784,7 +835,17 @@ impl SpiceSessionBridge {
     ) -> (Vec<RemoteDesktopHelperEvent>, Vec<HelperRequest>) {
         let mut out_events = Vec::new();
         let mut out_requests = Vec::new();
+        let (event, native) = match event {
+            HelperEvent::NativeFrame { metadata, image } => {
+                let Ok(source) = image.downcast::<oxideterm_video_decoder::Canvas>() else {
+                    return (out_events, out_requests);
+                };
+                (*metadata, Some(source))
+            }
+            event => (event, None),
+        };
         match event {
+            HelperEvent::NativeFrame { .. } => return (out_events, out_requests),
             HelperEvent::Status { status, message } => {
                 let mapped = match status {
                     HelperStatus::Connecting => RemoteDesktopSessionStatus::Connecting,
@@ -967,16 +1028,40 @@ impl SpiceSessionBridge {
                 let entry = self.displays.entry(display_channel_id).or_insert_with(|| {
                     layout_changed = true;
                     SpiceDisplaySurface {
+                        native: None,
                         width: surface_width,
                         height: surface_height,
-                        pixels: Vec::new(),
+                        pixels: Arc::default(),
                     }
                 });
                 if entry.width != surface_width || entry.height != surface_height {
                     layout_changed = true;
                     entry.width = surface_width;
                     entry.height = surface_height;
-                    entry.pixels.clear();
+                    Arc::make_mut(&mut entry.pixels).clear();
+                    entry.native = None;
+                }
+                let gpu = native.is_some();
+                if let Some(source) = native {
+                    if !is_full_rect
+                        || source.size().width != surface_width
+                        || source.size().height != surface_height
+                    {
+                        return (out_events, out_requests);
+                    }
+                    if !entry.pixels.is_empty() {
+                        entry.pixels = Arc::default();
+                    }
+                    entry.native = Some(source);
+                } else if source_changed || is_full_rect {
+                    entry.native = None;
+                } else if !entry.restore() {
+                    self.awaiting_base = true;
+                    self.last_published_frame = None;
+                    out_events.push(RemoteDesktopHelperEvent::FrameStreamReset {
+                        graphics_epoch: self.desktop_epoch,
+                    });
+                    return (out_events, out_requests);
                 }
                 // OxideSpice may merge several CopyBits and paints into one snapshot.
                 // Verify it against this display's last pixels before changing the backing.
@@ -1038,13 +1123,13 @@ impl SpiceSessionBridge {
                     Some(RemoteDesktopHelperEvent::FrameUpdateBatch { batch })
                 })();
                 let complete_surface = is_full_rect && pixels.len() == expected_surface_bytes;
-                if !complete_surface {
+                if !complete_surface && !gpu {
                     if source_changed {
-                        entry.pixels.clear();
+                        Arc::make_mut(&mut entry.pixels).clear();
                     }
-                    entry.pixels.resize(expected_surface_bytes, 0);
+                    Arc::make_mut(&mut entry.pixels).resize(expected_surface_bytes, 0);
                     blit_pixel_rect(
-                        &mut entry.pixels,
+                        Arc::make_mut(&mut entry.pixels).as_mut_slice(),
                         surface_width as usize,
                         surface_height as usize,
                         &pixels,
@@ -1079,6 +1164,10 @@ impl SpiceSessionBridge {
                     out_events.push(RemoteDesktopHelperEvent::Connected { size });
                 }
 
+                if gpu {
+                    out_events.extend(self.composite_frame());
+                    return (out_events, out_requests);
+                }
                 let cache_size_matches = self
                     .last_published_frame
                     .is_some_and(|(w, h, _)| w == total_w && h == total_h);
@@ -1094,7 +1183,7 @@ impl SpiceSessionBridge {
                     if (emit_full_frame && placements.len() > 1)
                         || (!emit_full_frame && command.is_some())
                     {
-                        surface.pixels = pixels;
+                        surface.pixels = Arc::new(pixels);
                         if emit_full_frame {
                             out_events.extend(self.composite_frame());
                         } else {
@@ -1103,21 +1192,20 @@ impl SpiceSessionBridge {
                         return (out_events, out_requests);
                     }
                     if placements.len() == 1
-                        && let Some(staged) = self.stager.try_stage(
+                        && let Some(staged) = self.stager.try_stage_desktop(
                             size,
                             RemoteDesktopFrameFormat::Bgra8,
                             graphics_epoch,
                             None,
-                            &[RemoteDesktopRect::new(0, 0, total_w, total_h)],
                             &pixels,
                         )
                     {
-                        surface.pixels = pixels;
+                        surface.pixels = Arc::new(pixels);
                         self.staged = Some(staged);
                         self.last_published_frame = Some((total_w, total_h, graphics_epoch));
                         return (out_events, out_requests);
                     }
-                    surface.pixels.clone_from(&pixels);
+                    Arc::make_mut(&mut surface.pixels).clone_from(&pixels);
                 }
                 if emit_full_frame {
                     if complete_surface {

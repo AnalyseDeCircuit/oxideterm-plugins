@@ -19,6 +19,7 @@ use crate::bridge::{SpiceConnectConfig, SpiceSessionBridge, build_connect_option
 
 #[path = "../../../shared/desktop_writer.rs"]
 mod event_writer;
+mod video;
 use event_writer::{SharedEventWriter as EventWriter, send_event};
 
 fn main() {
@@ -43,6 +44,7 @@ fn run() -> Result<(), String> {
     };
 
     let writer = EventWriter::stdio(&mut first);
+    let _video = event_writer::video().map(video::install).transpose()?;
     let (config, mut initial_password, needs_auth_challenge, host_audio_routing) = match first {
         RemoteDesktopHelperRequest::StartConnect {
             protocol,
@@ -144,6 +146,9 @@ fn run() -> Result<(), String> {
         )?;
 
         while let Some(req) = read_request_line(&mut reader).map_err(|e| e.to_string())? {
+            if event_writer::video_request(&req) {
+                continue;
+            }
             match req {
                 RemoteDesktopHelperRequest::Authenticate { password, .. } => {
                     initial_password = password;
@@ -171,6 +176,9 @@ fn run() -> Result<(), String> {
         .name("oxideterm-spice-stdin".into())
         .spawn(move || {
             while let Ok(Some(req)) = read_request_line(&mut reader) {
+                if event_writer::video_request(&req) {
+                    continue;
+                }
                 if let RemoteDesktopHelperRequest::AudioRoutingReady { generation } = req {
                     if let Some(bridge) = stdin_audio_routing.as_ref() {
                         bridge.notify_ready(generation);

@@ -12,6 +12,10 @@ use std::{
     thread,
 };
 
+#[cfg(test)]
+#[path = "video_fixture.rs"]
+pub(crate) mod video_fixture;
+
 const MAX_EVENTS: usize = 128;
 pub(crate) const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 
@@ -57,6 +61,28 @@ struct Queue {
 
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 
+// Each executable serves exactly one host stdio connection. Absence of the
+// negotiated startup field keeps old hosts on the legacy, silent codec path.
+static VIDEO: std::sync::OnceLock<oxideterm_video_decoder::Session> = std::sync::OnceLock::new();
+
+pub(crate) fn video() -> Option<&'static oxideterm_video_decoder::Session> {
+    VIDEO.get()
+}
+
+pub(crate) fn video_request(request: &Request) -> bool {
+    let Request::SetVideoDecodePreference {
+        request_id,
+        preference,
+    } = request
+    else {
+        return false;
+    };
+    if let Some(session) = video() {
+        session.set(*request_id, *preference);
+    }
+    true
+}
+
 struct Owner {
     stager: FrameStager,
     shared: Shared,
@@ -81,9 +107,50 @@ impl SharedEventWriter {
     pub(crate) fn stdio(first: &mut Request) -> Self {
         // SAFETY: called only with the initial stdin request from the launcher,
         // before starting the protocol engine or reading any server input.
-        let transport = unsafe { SharedFrameWriter::from_start(first) };
+        let mut transport = unsafe { SharedFrameWriter::from_start(first) };
+        let gpu = transport.enable_gpu_canvas();
         let stager = transport.stager();
         let shared = Shared::default();
+        if let Request::StartConnect {
+            session_options, ..
+        } = first
+            && let Some(mode) = session_options.video_decode
+        {
+            let weak = Arc::downgrade(&shared);
+            let session = VIDEO.get_or_init(|| {
+                oxideterm_video_decoder::Session::new(mode, move |status| {
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    let (lock, wake) = &*shared;
+                    let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if queue.closed || queue.failure.is_some() {
+                        return;
+                    }
+                    // Statistics cannot block the stdin control thread or displace
+                    // a graphics delta. Only the latest unsent status matters.
+                    if let Some(Output::Owned(Event::VideoDecodeStatus { status: old })) = queue
+                        .frames
+                        .iter_mut()
+                        .rev()
+                        .find(|o| matches!(o, Output::Owned(Event::VideoDecodeStatus { .. })))
+                    {
+                        if old.request_id <= status.request_id {
+                            *old = status;
+                        }
+                        return;
+                    }
+                    queue
+                        .frames
+                        .push_back(Output::Owned(Event::VideoDecodeStatus { status }));
+                    drop(queue);
+                    wake.notify_all();
+                })
+            });
+            if gpu {
+                session.enable_canvas();
+            }
+        }
         let queue = shared.clone();
         let worker = thread::Builder::new()
             .name("desktop-stdout".into())

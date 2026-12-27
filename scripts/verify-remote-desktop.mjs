@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { unzipSync } from 'fflate';
 import { verifyRemoteDesktopBinary } from './target-platform.mjs';
 
@@ -21,6 +21,8 @@ assert.deepEqual(archived.engines, manifest.engines, 'Package must preserve the 
 assert.equal(archived.contributes.remoteDesktop.protocol, protocol);
 assert.equal(archived.contributes.remoteDesktop.protocolVersion, 1);
 assert.equal(archived.contributes.remoteDesktop.capabilities.binaryFrames, true);
+assert.equal(archived.contributes.remoteDesktop.capabilities.hardwareVideoDecode, true);
+assert.equal(archived.contributes.remoteDesktop.capabilities.dynamicVideoDecode, true);
 assert(files['THIRD_PARTY_NOTICES.txt'], 'Package must carry dependency notices');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oxideterm-desktop-package-'));
 try {
@@ -33,10 +35,30 @@ try {
   const executable = path.join(temporary, archived.runtime.entry);
   fs.chmodSync(executable, 0o755);
   const { canRun } = verifyRemoteDesktopBinary(executable, packages[0]);
+  const env = { ...process.env };
+  if (process.platform === 'linux') {
+    // Inspect the shipped ELF even on the two non-runnable architectures.
+    // A transitive dependency can break startup just like a direct DT_NEEDED.
+    const optional = /\blib(?:EGL|GLESv2|gst[\w-]*(?:-1\.0)?|va(?:-\w+)?|vdpau|cuda|nvcuvid|nvidia-decode|openh264|vpx|avcodec|avutil|swscale)\.so\b/i;
+    const dynamic = execFileSync('readelf', ['-d', executable], { encoding: 'utf8' });
+    assert.doesNotMatch(dynamic, optional, 'Decoder libraries must be optional at startup');
+    if (canRun) {
+      const closure = execFileSync('ldd', [executable], { encoding: 'utf8' });
+      assert.doesNotMatch(closure, optional, 'Transitive decoder dependency');
+      assert.doesNotMatch(closure, /=> not found/, 'Unresolved helper dependency');
+      // Mask optional runtimes for this child even on a GPU-equipped runner.
+      const mask = fs.mkdtempSync(path.join(temporary, 'no-video-'));
+      for (const lib of ['libgstreamer-1.0.so.0', 'libgstapp-1.0.so.0', 'libgstvideo-1.0.so.0',
+        'libgstallocators-1.0.so.0', 'libEGL.so.1', 'libGLESv2.so.2', 'libva.so.2', 'libnvcuvid.so.1', 'libcuda.so.1']) {
+        fs.writeFileSync(path.join(mask, lib), '');
+      }
+      env.LD_LIBRARY_PATH = [mask, env.LD_LIBRARY_PATH].filter(Boolean).join(':');
+    }
+  }
   if (!canRun) process.exit(0);
   // Exercise the executable extracted from the archive and the unchanged binary
   // framing contract. Engine tests separately exercise protocol negotiation.
-  const child = spawn(executable, ['--stdio', '--fake'], { cwd: temporary, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(executable, ['--stdio', '--fake'], { cwd: temporary, env, stdio: ['pipe', 'pipe', 'pipe'] });
   const timeout = setTimeout(() => child.kill(), 15000);
   let stderr = '';
   const chunks = [];

@@ -332,6 +332,7 @@ pub(super) fn vnc_server_event_summary(event: &VncServerEvent) -> VncServerEvent
             }
         }
         VncServerEvent::RawImage(rect, _)
+        | VncServerEvent::Video(rect, _)
         | VncServerEvent::OpaqueImage(rect, _)
         | VncServerEvent::SolidFill(rect, _)
         | VncServerEvent::CopyRect { dst: rect, .. } => VncServerEventSummary {
@@ -574,6 +575,9 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
                 }
                 events.push(match tight.fill {
                     Some(color) => VncServerEvent::SolidFill(rect, color),
+                    None if tight.video.is_some() => {
+                        VncServerEvent::Video(rect, tight.video.unwrap())
+                    }
                     None => VncServerEvent::OpaqueImage(rect, tight.bgra),
                 });
             }
@@ -599,8 +603,8 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
                 events.push(VncServerEvent::ObservedCapability(
                     VncObservedCapability::H264,
                 ));
-                if let Some(bgra) = decoded {
-                    events.push(VncServerEvent::OpaqueImage(rect, bgra));
+                if let Some(image) = decoded {
+                    events.push(image);
                 }
             }
             VNC_ENCODING_DESKTOP_SIZE => {

@@ -1,0 +1,28 @@
+[package]
+name = "oxideterm-video-decoder"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+yuv = "0.8"
+zeroize = "1"
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e2f123f6db37a011ffb8621aa9c194c188bf7d4" }
+openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+
+# The upstream assembly build script does not recognize LoongArch/RISC-V.
+# Those helpers retain dynamic OpenH264 and their non-video codecs.
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+openh264 = { version = "0.9", features = ["source"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = "0.3.2"
+objc2-core-video = "0.3.2"
+
+[workspace]

@@ -1084,18 +1084,34 @@ fn run_vnc_io_owner(
                 width: framebuffer.width,
                 height: framebuffer.height,
             };
-            let staged = if force_base
+            let gpu = framebuffer
+                .canvas
+                .as_ref()
+                .and_then(|canvas| canvas.stage(event_writer.stager(), 0, None));
+            let staged = if gpu.is_some() {
+                gpu
+            } else if force_base
                 || !sent_initial_frame
                 || matches!(change, VncFramebufferChange::Full)
             {
+                if let Err(error) = framebuffer.restore_canvas() {
+                    publish_vnc_disconnect(
+                        &event_writer,
+                        diagnostics,
+                        &canceled,
+                        generation,
+                        &active_generation,
+                        error,
+                    );
+                    break;
+                }
                 // Keep the RFB backing for CopyRect, but do not clone a full
                 // desktop just to cross the helper output queue.
-                event_writer.stager().try_stage(
+                event_writer.stager().try_stage_desktop(
                     size,
                     RemoteDesktopFrameFormat::Bgra8,
                     0,
                     None,
-                    &[RemoteDesktopRect::new(0, 0, size.width, size.height)],
                     &framebuffer.bgra,
                 )
             } else {

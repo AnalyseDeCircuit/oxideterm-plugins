@@ -214,6 +214,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f74872d07caf508b30a21f6836e7d7016a2eaf7d9ff4f48deaa58cd8a0407630"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -376,7 +378,7 @@ dependencies = [
  "jni",
  "js-sys",
  "libc",
- "mach2",
+ "mach2 0.4.3",
  "ndk",
  "ndk-context",
  "num-derive",
@@ -387,7 +389,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows",
+ "windows 0.54.0",
 ]
 
 [[package]]
@@ -966,6 +968,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1094,6 +1106,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1157,6 +1175,15 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -1347,8 +1374,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
+ "dispatch2",
+ "libc",
+ "objc2",
+]
+
+[[package]]
+name = "objc2-core-graphics"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
+dependencies = [
+ "bitflags 2.13.2",
  "dispatch2",
  "objc2",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-core-video"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d425caf1df73233f29fd8a5c3e5edbc30d2d4307870f802d18f00d83dc5141a6"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-io-surface",
+ "objc2-metal",
 ]
 
 [[package]]
@@ -1367,6 +1424,30 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-io-surface"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-metal"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -1397,8 +1478,11 @@ version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ada29a4cadc13d4d326737af87c13e224210d7d99fe47594e9f3f9b0102fd70"
 dependencies = [
+ "cc",
  "libloading",
+ "nasm-rs",
  "sha2",
+ "walkdir",
 ]
 
 [[package]]
@@ -1457,7 +1541,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-atomic-file"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 
 [[package]]
 name = "oxideterm-atomic-file"
@@ -1467,7 +1551,7 @@ source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=879fbc28dacad0b4
 [[package]]
 name = "oxideterm-audit"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "async-channel",
  "base64",
@@ -1492,7 +1576,7 @@ dependencies = [
 [[package]]
 name = "oxideterm-environment"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "serde_json",
 ]
@@ -1526,12 +1610,12 @@ dependencies = [
 [[package]]
 name = "oxideterm-pixels"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=120ad2815efb88c2d9ea3d98e31555352cd2f022#120ad2815efb88c2d9ea3d98e31555352cd2f022"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 
 [[package]]
 name = "oxideterm-portable-runtime"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "argon2",
  "base64",
@@ -1552,12 +1636,13 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-desktop"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "base64",
  "oxideterm-atomic-file 0.1.0",
  "oxideterm-audit",
  "oxideterm-environment",
+ "oxideterm-pixels",
  "oxideterm-remote-surface",
  "serde",
  "serde_json",
@@ -1570,19 +1655,25 @@ dependencies = [
 [[package]]
 name = "oxideterm-remote-surface"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "libc",
+ "mach2 0.6.0",
  "memmap2",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-io-surface",
+ "oxideterm-pixels",
  "rustix",
  "uuid",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "oxideterm-secret-store"
 version = "0.1.0"
-source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff#ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff"
+source = "git+https://github.com/AnalyseDeCircuit/oxideterm?rev=4e2f123f6db37a011ffb8621aa9c194c188bf7d4#4e2f123f6db37a011ffb8621aa9c194c188bf7d4"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1606,8 +1697,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-video-decoder"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libloading",
+ "openh264",
+ "oxideterm-remote-desktop",
+ "yuv",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-vnc-helper"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "aes 0.8.4",
  "aes 0.9.3",
@@ -1627,6 +1730,7 @@ dependencies = [
  "oxideterm-pcm-audio",
  "oxideterm-pixels",
  "oxideterm-remote-desktop",
+ "oxideterm-video-decoder",
  "rand_core 0.6.4",
  "rsa",
  "rsasl",
@@ -2260,7 +2364,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -2639,8 +2743,29 @@ version = "0.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9252e5725dbed82865af151df558e754e4a3c2c30818359eb17465f1346a1b49"
 dependencies = [
- "windows-core",
+ "windows-core 0.54.0",
  "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "windows"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+dependencies = [
+ "windows-collections",
+ "windows-core 0.62.2",
+ "windows-future",
+ "windows-numerics",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+dependencies = [
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -2649,8 +2774,54 @@ version = "0.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12661b9c89351d684a50a8a643ce5f608e20243b9fb84687800163429f161d65"
 dependencies = [
- "windows-result",
+ "windows-result 0.1.2",
  "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "windows-core"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+dependencies = [
+ "windows-implement",
+ "windows-interface",
+ "windows-link",
+ "windows-result 0.4.1",
+ "windows-strings",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+dependencies = [
+ "windows-core 0.62.2",
+ "windows-link",
+ "windows-threading",
+]
+
+[[package]]
+name = "windows-implement"
+version = "0.60.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "windows-interface"
+version = "0.59.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2660,12 +2831,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-numerics"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+dependencies = [
+ "windows-core 0.62.2",
+ "windows-link",
+]
+
+[[package]]
 name = "windows-result"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8"
 dependencies = [
  "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "windows-result"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+dependencies = [
+ "windows-link",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]
@@ -2741,6 +2940,15 @@ dependencies = [
  "windows_x86_64_gnu 0.53.1",
  "windows_x86_64_gnullvm 0.53.1",
  "windows_x86_64_msvc 0.53.1",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]
@@ -2895,6 +3103,15 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "yuv"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aa725cf8a3c24f6d1664de9f8f778335e82c07f3e6ecf5630cb7bf2df8810"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "zerocopy"

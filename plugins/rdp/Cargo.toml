@@ -2,25 +2,27 @@
 name = "oxideterm-rdp-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.3.12"
+version = "0.3.13"
 
 [features]
 default = []
 
 [dependencies]
+oxideterm-video-decoder = { path = "../../shared/oxideterm-video-decoder" }
 oxideterm-network-proxy = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "879fbc28dacad0b4ca1d50edff35eadaefd2c2b8", default-features = false }
 cpal = "0.16"
 crossbeam-queue = "0.3"
-ironrdp = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", features = ["cliprdr", "connector", "displaycontrol", "dvc", "graphics", "input", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
-ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9" }
-ironrdp-core = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9" }
-ironrdp-displaycontrol = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9" }
-ironrdp-egfx = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", features = ["openh264-libloading"] }
-ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", default-features = false, features = ["native-tls"] }
-ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "c37bc35b9407eb9e1868ab980d2502868a3e7ac9", features = ["reqwest"] }
+ironrdp = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762", features = ["cliprdr", "connector", "displaycontrol", "dvc", "graphics", "input", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
+ironrdp-cliprdr-format = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762" }
+ironrdp-core = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762" }
+ironrdp-displaycontrol = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762" }
+ironrdp-egfx = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762", features = ["openh264-libloading"] }
+ironrdp-tls = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762", default-features = false, features = ["native-tls"] }
+ironrdp-tokio = { git = "https://github.com/AnalyseDeCircuit/IronRDP", rev = "fe60f37a6d319a90648604243ebc00183142b762", features = ["reqwest"] }
 native-tls = { version = "0.2", features = ["vendored"] }
 oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "10cddedc058f988e4c19b01b825be3a007a8935d" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e2f123f6db37a011ffb8621aa9c194c188bf7d4" }
+oxideterm-pixels = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e2f123f6db37a011ffb8621aa9c194c188bf7d4" }
 sha2 = "0.10"
 smallvec = "1"
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }

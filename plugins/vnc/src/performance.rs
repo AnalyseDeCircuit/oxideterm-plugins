@@ -114,10 +114,12 @@ fn promote_supported(status: &mut NegotiatedCapabilityStatus, observed: bool) ->
 pub(super) struct VncTightRectangle {
     pub(super) bgra: Vec<u8>,
     pub(super) used_jpeg: bool,
+    pub(super) video: Option<oxideterm_video_decoder::Picture>,
     pub(super) fill: Option<[u8; 4]>,
 }
 
 pub(super) struct VncTightState {
+    jpeg: Option<oxideterm_video_decoder::Stream>,
     compressed: Vec<u8>,
     filtered: Vec<u8>,
     previous: Vec<[u8; 3]>,
@@ -130,6 +132,7 @@ impl Default for VncTightState {
         Self {
             // Tight keeps four independent zlib streams for the entire RFB
             // connection. Rectangle reset bits are the only reset boundary.
+            jpeg: None,
             compressed: Vec::new(),
             filtered: Vec::new(),
             previous: Vec::new(),
@@ -165,7 +168,7 @@ pub(super) fn read_tight_rect(
     let subencoding = control >> 4;
     match subencoding {
         VNC_TIGHT_FILL => read_tight_fill(reader, rect),
-        VNC_TIGHT_JPEG => read_tight_jpeg(reader, rect),
+        VNC_TIGHT_JPEG => read_tight_jpeg(reader, rect, state),
         0..=7 => read_tight_basic(reader, rect, state, subencoding),
         other => Err(format!("Unsupported VNC Tight subencoding {other}.")),
     }
@@ -179,16 +182,65 @@ fn read_tight_fill(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRect
         bgra: Vec::new(),
         fill: Some([rgb[2], rgb[1], rgb[0], u8::MAX]),
         used_jpeg: false,
+        video: None,
     })
 }
 
-fn read_tight_jpeg(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRectangle, String> {
+fn read_tight_jpeg(
+    reader: &mut impl Read,
+    rect: RfbRect,
+    state: &mut VncTightState,
+) -> Result<VncTightRectangle, String> {
     let payload_len = read_tight_compact_length(reader)?;
     if payload_len == 0 || payload_len > MAX_VNC_FRAME_BYTES {
         return Err("VNC Tight JPEG payload length is invalid.".to_string());
     }
     let payload = read_exact_vec(reader, payload_len)
         .map_err(|error| format!("VNC Tight JPEG payload read failed: {error}"))?;
+    // Never feed a partial JPEG to a driver before validating its dimensions.
+    let (w, h) = (usize::from(rect.width), usize::from(rect.height));
+    if let Some(session) = super::event_writer::video()
+        && (session.mode().1 == oxideterm_video_decoder::Mode::PreferHardware || w * h >= 640 * 360)
+        && cfg!(target_os = "linux")
+    {
+        if state.jpeg.is_none() {
+            state.jpeg = oxideterm_video_decoder::Stream::new(
+                session,
+                oxideterm_video_decoder::Codec::Mjpeg,
+                || {},
+            )
+            .ok();
+        }
+        if let Some(stream) = state.jpeg.as_mut()
+            && ImageReader::with_format(Cursor::new(&payload), ImageFormat::Jpeg)
+                .into_dimensions()
+                .ok()
+                == Some((w as u32, h as u32))
+        {
+            use oxideterm_video_decoder::Output;
+            match stream.decode(&payload, w, h) {
+                Ok(Output::Surface(p)) if (p.width, p.height) == (w, h) => {
+                    return Ok(VncTightRectangle {
+                        bgra: Vec::new(),
+                        fill: None,
+                        used_jpeg: true,
+                        video: Some(p),
+                    });
+                }
+                Ok(Output::Picture(frame)) if (frame.width, frame.height) == (w, h) => {
+                    if let Ok(bgra) = frame.packed(w, h, true) {
+                        return Ok(VncTightRectangle {
+                            bgra,
+                            fill: None,
+                            used_jpeg: true,
+                            video: None,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let mut image_reader = ImageReader::with_format(Cursor::new(payload), ImageFormat::Jpeg);
     let mut limits = Limits::default();
     limits.max_image_width = Some(u32::from(rect.width));
@@ -204,10 +256,14 @@ fn read_tight_jpeg(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRect
     }
     let mut bgra = rgba.into_raw();
     oxideterm_pixels::Transform::RgbaToOpaqueBgra.apply(&mut bgra);
+    if let Some(stream) = &state.jpeg {
+        stream.software_frame();
+    }
     Ok(VncTightRectangle {
         bgra,
         fill: None,
         used_jpeg: true,
+        video: None,
     })
 }
 
@@ -279,6 +335,7 @@ fn read_tight_basic(
         bgra,
         fill: None,
         used_jpeg: false,
+        video: None,
     })
 }
 
@@ -1227,7 +1284,8 @@ mod tests {
         let t0 = Instant::now();
 
         // Before server proves Fence, no probe is sent.
-        let (prefs, msgs) = adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), t0, 0);
+        let (prefs, msgs) =
+            adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), t0, 0);
         assert!(prefs.is_none());
         assert!(msgs.is_empty());
 
@@ -1278,7 +1336,8 @@ mod tests {
         let mut now = t3 + VNC_ADAPTIVE_UPGRADE_COOLDOWN;
         let mut recovered = None;
         for _ in 0..6 {
-            let (_, probe_msgs) = adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), now, 0);
+            let (_, probe_msgs) =
+                adaptive.observe_server_event(&VncServerEvent::Batch(Vec::new()), now, 0);
             let token = probe_msgs
                 .iter()
                 .find(|m| m[0] == VNC_CLIENT_FENCE_MESSAGE_TYPE)

@@ -25,7 +25,39 @@ pub(super) struct DecodedH264Frame {
 }
 
 pub(super) trait VncH264Decoder: Send {
-    fn decode(&mut self, bitstream: &[u8]) -> Result<Option<DecodedH264Frame>, String>;
+    fn decode(&mut self, rect: RfbRect, bitstream: &[u8])
+    -> Result<Option<VncServerEvent>, String>;
+}
+
+struct ManagedFactory(oxideterm_video_decoder::Session);
+struct ManagedRectangle(oxideterm_video_decoder::Stream);
+
+impl VncH264DecoderFactory for ManagedFactory {
+    fn create(&mut self) -> Result<Box<dyn VncH264Decoder>, String> {
+        use oxideterm_video_decoder::{Codec, Stream};
+        let stream =
+            Stream::new(&self.0, Codec::H264, || {}).map_err(|_| "VNC video worker unavailable")?;
+        Ok(Box::new(ManagedRectangle(stream)))
+    }
+}
+
+impl VncH264Decoder for ManagedRectangle {
+    fn decode(&mut self, rect: RfbRect, data: &[u8]) -> Result<Option<VncServerEvent>, String> {
+        use oxideterm_video_decoder::{Error, Output};
+        let (w, h) = (usize::from(rect.width), usize::from(rect.height));
+        rect_byte_len(rect)?;
+        match self.0.decode(data, w, h) {
+            Ok(Output::Surface(p)) if p.width >= w && p.height >= h => {
+                Ok(Some(VncServerEvent::Video(rect, p)))
+            }
+            Ok(Output::Picture(frame)) => frame
+                .packed(w, h, true)
+                .map(|pixels| Some(VncServerEvent::OpaqueImage(rect, pixels)))
+                .map_err(|_| "Invalid decoded VNC rectangle".into()),
+            Ok(Output::Pending) | Err(Error::AwaitingKeyframe) => Ok(None),
+            _ => Err("VNC H.264 decode failed".into()),
+        }
+    }
 }
 
 pub(super) trait VncH264DecoderFactory: Send {
@@ -47,7 +79,11 @@ impl OpenH264RectangleDecoder {
 }
 
 impl VncH264Decoder for OpenH264RectangleDecoder {
-    fn decode(&mut self, bitstream: &[u8]) -> Result<Option<DecodedH264Frame>, String> {
+    fn decode(
+        &mut self,
+        rect: RfbRect,
+        bitstream: &[u8],
+    ) -> Result<Option<VncServerEvent>, String> {
         let Some(yuv) = self
             .decoder
             .decode(bitstream)
@@ -65,11 +101,15 @@ impl VncH264Decoder for OpenH264RectangleDecoder {
         }
         let mut rgba = vec![0; byte_len];
         yuv.write_rgba8(&mut rgba);
-        Ok(Some(DecodedH264Frame {
-            rgba,
-            width,
-            height,
-        }))
+        h264_frame_to_bgra(
+            rect,
+            DecodedH264Frame {
+                rgba,
+                width,
+                height,
+            },
+        )
+        .map(|pixels| Some(VncServerEvent::OpaqueImage(rect, pixels)))
     }
 }
 
@@ -109,6 +149,13 @@ pub(super) struct VncH264State {
 
 impl VncH264State {
     pub(super) fn from_env() -> Result<Option<Self>, String> {
+        if let Some(session) = super::event_writer::video()
+            && oxideterm_video_decoder::Stream::supported(oxideterm_video_decoder::Codec::H264)
+        {
+            return Ok(Some(Self::with_factory(Box::new(ManagedFactory(
+                session.clone(),
+            )))));
+        }
         let Some(path) = std::env::var_os(OPENH264_LIBRARY_PATH_ENV) else {
             return Ok(None);
         };
@@ -136,7 +183,7 @@ impl VncH264State {
         &mut self,
         reader: &mut impl Read,
         rect: RfbRect,
-    ) -> Result<Option<Vec<u8>>, String> {
+    ) -> Result<Option<VncServerEvent>, String> {
         let payload_len = read_be_u32(reader)
             .map_err(|error| format!("VNC Open H.264 length read failed: {error}"))?
             as usize;
@@ -155,7 +202,7 @@ impl VncH264State {
         rect: RfbRect,
         flags: u32,
         payload: &[u8],
-    ) -> Result<Option<Vec<u8>>, String> {
+    ) -> Result<Option<VncServerEvent>, String> {
         let key = h264_context_key(rect);
         if flags & OPEN_H264_RESET_ALL_CONTEXTS != 0 {
             self.contexts.clear();
@@ -181,7 +228,7 @@ impl VncH264State {
             .contexts
             .get_mut(&key)
             .ok_or_else(|| "VNC Open H.264 context became unavailable.".to_string())?;
-        let frame = match decoder.decode(payload) {
+        let frame = match decoder.decode(rect, payload) {
             Ok(frame) => frame,
             Err(error) => {
                 // A corrupted differential stream must not remain reusable.
@@ -189,10 +236,7 @@ impl VncH264State {
                 return Err(error);
             }
         };
-        let Some(frame) = frame else {
-            return Ok(None);
-        };
-        h264_frame_to_bgra(rect, frame).map(Some)
+        Ok(frame)
     }
 }
 
@@ -255,15 +299,23 @@ mod tests {
     }
 
     impl VncH264Decoder for FakeDecoder {
-        fn decode(&mut self, _bitstream: &[u8]) -> Result<Option<DecodedH264Frame>, String> {
+        fn decode(
+            &mut self,
+            rect: RfbRect,
+            _bitstream: &[u8],
+        ) -> Result<Option<VncServerEvent>, String> {
             if self.fail_decode {
                 return Err("synthetic H.264 failure".to_string());
             }
-            Ok(Some(DecodedH264Frame {
-                rgba: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-                width: 2,
-                height: 2,
-            }))
+            h264_frame_to_bgra(
+                rect,
+                DecodedH264Frame {
+                    rgba: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+                    width: 2,
+                    height: 2,
+                },
+            )
+            .map(|pixels| Some(VncServerEvent::OpaqueImage(rect, pixels)))
         }
     }
 
@@ -366,6 +418,82 @@ mod tests {
                 .contains("payload exceeds")
         );
         assert_eq!(state.context_count(), 0);
+    }
+
+    #[test]
+    fn h264_managed_rectangles_crop_directly_to_bgra_after_reset() {
+        use oxideterm_video_decoder::{Mode, Session};
+        let mut state = VncH264State::with_factory(Box::new(ManagedFactory(Session::new(
+            Mode::Software,
+            |_| {},
+        ))));
+        let area = RfbRect {
+            x: 40,
+            y: 35,
+            width: 127,
+            height: 125,
+        };
+        let bytes = state
+            .decode_payload(
+                area,
+                OPEN_H264_RESET_ALL_CONTEXTS,
+                crate::event_writer::video_fixture::RED_IDR,
+            )
+            .unwrap()
+            .unwrap();
+        let VncServerEvent::OpaqueImage(actual, bytes) = bytes else {
+            panic!("missing software image")
+        };
+        assert_eq!(actual, area);
+        assert_eq!(bytes.len(), 127 * 125 * 4);
+        assert!(
+            bytes
+                .chunks_exact(4)
+                .all(|p| p[0] < 32 && p[1] < 32 && p[2] > 210 && p[3] == 255)
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn h264_full_image_followed_by_overlapping_copy_preserves_the_source() {
+        use oxideterm_video_decoder::{Codec, Mode, Session, Stream};
+        if !Stream::hardware_supported(Codec::H264) {
+            return;
+        }
+        let session = Session::new(Mode::PreferHardware, |_| {});
+        session.enable_canvas();
+        let mut state = VncH264State::with_factory(Box::new(ManagedFactory(session)));
+        let full = RfbRect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: 128,
+        };
+        let video = state
+            .decode_payload(full, 0, crate::event_writer::video_fixture::RED_IDR)
+            .unwrap()
+            .unwrap();
+        let mut framebuffer = VncFramebuffer::new(128, 128);
+        let batch = VncServerEvent::Batch(vec![
+            video,
+            VncServerEvent::SolidFill(rect(0, 0), [2, 3, 4, 255]),
+            VncServerEvent::CopyRect {
+                dst: RfbRect {
+                    width: 3,
+                    ..rect(1, 0)
+                },
+                src_x: 0,
+                src_y: 0,
+            },
+        ]);
+        framebuffer.apply_for_host(true, batch, false).unwrap();
+        assert!(
+            framebuffer.bgra.is_empty(),
+            "GPU image was mirrored on the CPU"
+        );
+        framebuffer.restore_canvas().unwrap();
+        assert_eq!(&framebuffer.bgra[..8], &[2, 3, 4, 255, 2, 3, 4, 255]);
+        assert!(framebuffer.bgra[10] > 210 && framebuffer.bgra[8] < 32);
     }
 
     #[test]

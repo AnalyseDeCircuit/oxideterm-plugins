@@ -168,6 +168,7 @@ pub(super) fn forward_client_rdp_request(
         | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
         | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
         | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
+        | RemoteDesktopHelperRequest::SetVideoDecodePreference { .. }
         | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }
         | RemoteDesktopHelperRequest::AudioRoutingReady { .. }
         | RemoteDesktopHelperRequest::ReleaseAllInputs => {}

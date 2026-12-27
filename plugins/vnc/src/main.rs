@@ -458,6 +458,9 @@ fn run_real_vnc_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         .map_err(|error| format!("VNC session worker start failed: {error}"))?;
 
     while let Some(request) = read_request_line(reader).map_err(|error| error.to_string())? {
+        if event_writer::video_request(&request) {
+            continue;
+        }
         match request {
             RemoteDesktopHelperRequest::AudioRoutingReady { generation } => {
                 if let Some(bridge) = audio_routing.as_ref() {
@@ -1160,6 +1163,7 @@ enum VncServerEvent {
     RawImage(RfbRect, Vec<u8>),
     // Tight and H.264 have already written every alpha byte during decoding.
     OpaqueImage(RfbRect, Vec<u8>),
+    Video(RfbRect, oxideterm_video_decoder::Picture),
     SolidFill(RfbRect, [u8; 4]),
     CopyRect {
         dst: RfbRect,
@@ -1189,6 +1193,7 @@ enum VncFramebufferChange {
 }
 
 struct VncFramebuffer {
+    canvas: Option<oxideterm_video_decoder::Canvas>,
     width: u32,
     height: u32,
     bgra: Vec<u8>,
@@ -1207,6 +1212,7 @@ impl VncFramebuffer {
             width,
             height,
             bgra: try_opaque_bgra_buffer(width, height)?,
+            canvas: None,
         })
     }
 
@@ -1222,6 +1228,13 @@ impl VncFramebuffer {
         base_requested: bool,
     ) -> Result<Option<VncFramebufferChange>, String> {
         match event {
+            VncServerEvent::Video(r, p) => {
+                let pixels = p
+                    .read()
+                    .and_then(|f| f.packed(r.width as _, r.height as _, true))
+                    .map_err(|_| "VNC video readback failed")?;
+                self.try_apply(VncServerEvent::OpaqueImage(r, pixels), base_requested)
+            }
             VncServerEvent::SetResolution { width, height } => {
                 let next = try_opaque_bgra_buffer(u32::from(width), u32::from(height))?;
                 self.width = width as u32;

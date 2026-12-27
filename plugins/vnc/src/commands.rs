@@ -9,6 +9,78 @@ fn destination(r: RfbRect) -> RemoteDesktopRect {
 }
 
 impl VncFramebuffer {
+    pub(super) fn restore_canvas(&mut self) -> Result<(), String> {
+        if let Some(canvas) = self.canvas.take() {
+            self.bgra = canvas
+                .pixels(true)
+                .map_err(|_| "VNC canvas readback failed")?;
+        }
+        Ok(())
+    }
+
+    fn canvas_batch(
+        &mut self,
+        events: Vec<VncServerEvent>,
+    ) -> Result<Option<VncFramebufferChange>, String> {
+        use VncServerEvent::*;
+        use oxideterm_video_decoder::Canvas;
+        let mut dirty = false;
+        for mut event in events {
+            let size = RemoteDesktopSize {
+                width: self.width,
+                height: self.height,
+            };
+            if let Video(rect, p) = &event {
+                let r = destination(*rect);
+                if r == RemoteDesktopRect::new(0, 0, size.width, size.height) {
+                    self.canvas =
+                        Some(Canvas::new(size, p.clone()).ok_or("Invalid VNC canvas extent")?);
+                    self.bgra = Vec::new();
+                    dirty = true;
+                    continue;
+                }
+                if self.canvas.is_none() && r.fits_in(size) {
+                    self.canvas = Some(
+                        Canvas::background(size, std::mem::take(&mut self.bgra))
+                            .ok_or("Invalid VNC desktop extent")?,
+                    );
+                }
+            }
+            if let Some(canvas) = &mut self.canvas {
+                let normalize = matches!(event, RawImage(..));
+                let applied = match &mut event {
+                    Video(r, p) => canvas.video(destination(*r), 0, 0, p.clone()),
+                    SolidFill(r, c) => canvas.fill(destination(*r), *c),
+                    CopyRect { dst, src_x, src_y } => {
+                        canvas.copy(destination(*dst), (*src_x).into(), (*src_y).into())
+                    }
+                    RawImage(r, bytes) | OpaqueImage(r, bytes) => {
+                        if normalize {
+                            set_bgra_alpha_opaque(bytes);
+                        }
+                        let owned = std::sync::Arc::new(std::mem::take(bytes));
+                        if canvas.upload(destination(*r), owned.clone()) {
+                            true
+                        } else {
+                            *bytes = std::sync::Arc::try_unwrap(owned)
+                                .map_err(|_| "VNC upload ownership lost")?;
+                            false
+                        }
+                    }
+                    SetResolution { .. } | ExtendedDesktopSize(_) | Batch(_) => false,
+                    _ => continue,
+                };
+                if applied {
+                    dirty = true;
+                    continue;
+                }
+                self.restore_canvas()?;
+            }
+            dirty |= self.try_apply(event, true)?.is_some();
+        }
+        Ok(dirty.then_some(VncFramebufferChange::Full))
+    }
+
     pub(super) fn fill_rect(&mut self, rect: RfbRect, bgra: [u8; 4]) -> Option<RfbRect> {
         let rect = self.clipped_rect(rect)?;
         let size = RemoteDesktopSize {
@@ -28,8 +100,14 @@ impl VncFramebuffer {
     ) -> Result<Option<VncFramebufferChange>, String> {
         use VncServerEvent::*;
         let Batch(events) = event else {
+            if self.canvas.is_some() || matches!(event, Video(..)) {
+                return self.canvas_batch(vec![event]);
+            }
             return self.try_apply(event, base);
         };
+        if self.canvas.is_some() || events.iter().any(|e| matches!(e, Video(..))) {
+            return self.canvas_batch(events);
+        }
         // A layout change or excessive fan-out needs the authoritative pixel path.
         if base
             || !enabled

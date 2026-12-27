@@ -2,7 +2,7 @@
 name = "oxideterm-spice-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.1.10"
+version = "0.1.11"
 
 [features]
 default = []
@@ -10,11 +10,12 @@ video-h264 = ["oxide-spice-helper/video-h264"]
 video-vpx = ["oxide-spice-helper/video-vpx"]
 
 [dependencies]
-oxide-spice-helper = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "ef561f018acaa424460692345d1d8bd6fd13e42e", default-features = false, features = ["tls-ring", "webdav"] }
-oxide-spice-helper-protocol = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "ef561f018acaa424460692345d1d8bd6fd13e42e" }
+oxideterm-video-decoder = { path = "../../shared/oxideterm-video-decoder" }
+oxide-spice-helper = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "70c6ea6c6859c3e0fc009603789b1649ed201fc0", default-features = false, features = ["tls-ring", "webdav"] }
+oxide-spice-helper-protocol = { git = "https://github.com/AnalyseDeCircuit/OxideSpice", rev = "70c6ea6c6859c3e0fc009603789b1649ed201fc0" }
 oxideterm-pcm-audio = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "10cddedc058f988e4c19b01b825be3a007a8935d" }
-oxideterm-pixels = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "120ad2815efb88c2d9ea3d98e31555352cd2f022" }
-oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "ffebf8a5e9d6a75ddc4f317ed999bd32f0039dff" }
+oxideterm-pixels = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e2f123f6db37a011ffb8621aa9c194c188bf7d4" }
+oxideterm-remote-desktop = { git = "https://github.com/AnalyseDeCircuit/oxideterm", rev = "4e2f123f6db37a011ffb8621aa9c194c188bf7d4" }
 tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "macros"] }
 
 [workspace]

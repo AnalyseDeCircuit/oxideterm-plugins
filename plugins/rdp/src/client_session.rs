@@ -717,6 +717,7 @@ pub(super) async fn run_native_rdp_active_session(
     let mut reactivation: Option<RdpReactivation> = None;
     let mut deferred_inputs = VecDeque::new();
 
+    let video_clock = std::time::Instant::now();
     let disconnect_reason = 'session: loop {
         flush_pending_rdp_base_frame(output_tx, &image, &mut frame_state)?;
         flush_pending_rdp_graphics_updates(output_tx, &image, &mut frame_state)?;
@@ -728,8 +729,19 @@ pub(super) async fn run_native_rdp_active_session(
             )?;
         }
         let graphics_flush_delay = frame_state.graphics_accumulator.next_flush_delay();
+        let decoding = active_stage
+            .get_dvc::<ironrdp_egfx::client::GraphicsPipelineClient>()
+            .is_some_and(|channel| channel.processor().has_pending_decodes());
 
         let mut outputs = tokio::select! {
+            _ = async {
+                // A silent server may wait for our frame ACK. Drive the
+                // deadline even if a driver never signals completion.
+                let _=tokio::time::timeout(std::time::Duration::from_millis(16), DECODE_WAKE.notified()).await;
+            }, if decoding => {
+                active_stage.poll_graphics_pipeline(&mut image,
+                    ironrdp_core::MonotonicInstant::from_millis(video_clock.elapsed().as_millis() as u64))?
+            }
             _ = wait_for_graphics_accumulator_flush(graphics_flush_delay) => {
                 flush_pending_rdp_graphics_updates(output_tx, &image, &mut frame_state)?;
                 Vec::new()
@@ -1081,6 +1093,7 @@ pub(super) fn flush_rdp_graphics_updates(
         return Ok(());
     };
     if frame_state.pending_base_frame
+        || image.external_desktop().is_some()
         || frame_state.graphics_sync.needs_base()
         || rects
             .iter()
@@ -1148,15 +1161,25 @@ pub(super) fn send_client_rdp_base_frame(
     frame_state.graphics_accumulator.clear();
     frame_state.scroll_window = None;
     let size = remote_size_for_image(image);
-    let rect = oxideterm_remote_desktop::RemoteDesktopRect::new(0, 0, size.width, size.height);
-    let output = match output_tx.stager.try_stage(
-        size,
-        frame_format_for_image(image),
-        frame_state.graphics_epoch,
-        Some(trace_id),
-        &[rect],
-        image.data(),
-    ) {
+    let staged = image
+        .external_desktop()
+        .and_then(crate::egfx::desktop)
+        .and_then(|desktop| {
+            desktop.stage(
+                &output_tx.stager,
+                frame_state.graphics_epoch,
+                Some(trace_id),
+            )
+        });
+    let output = match staged.or_else(|| {
+        output_tx.stager.try_stage_desktop(
+            size,
+            frame_format_for_image(image),
+            frame_state.graphics_epoch,
+            Some(trace_id),
+            image.data(),
+        )
+    }) {
         Some(frame) => ClientRdpOutput::Staged(frame),
         None => ClientRdpOutput::Event(attach_graphics_metadata(
             base_frame_event(image),
