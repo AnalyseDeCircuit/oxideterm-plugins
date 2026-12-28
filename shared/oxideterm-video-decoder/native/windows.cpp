@@ -3,7 +3,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d10.h>
+#include <d3d10_1.h>
 #include <d3d11_1.h>
 #include <mfapi.h>
 #include <mfidl.h>

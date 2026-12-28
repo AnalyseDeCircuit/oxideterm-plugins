@@ -1,8 +1,12 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 #include "frame.h"
+#include <IOKit/IOKitLib.h>
 #include <VideoToolbox/VideoToolbox.h>
+#include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
 
 typedef struct {
     VTDecompressionSessionRef vt;
@@ -24,8 +28,22 @@ static CFDictionaryRef attribute(CFStringRef key, CFTypeRef value) {
                               &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 }
 
-int ot_supported(int codec) {
-    return codec == 1 && VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
+static int h264_available;
+
+static void check_device(void) {
+    // A VirtualMac can expose a paravirtual Metal GPU without the Apple
+    // video decoder. Avoid entering the native decoder in such a guest,
+    // including when the helper itself runs under Rosetta. Physical Intel
+    // Macs use other providers and must not require an AppleAVD service.
+    char model[128] = {0};
+    size_t size = sizeof(model);
+    if (sysctlbyname("hw.model", model, &size, NULL, 0) == 0 &&
+        strncmp(model, "VirtualMac", sizeof("VirtualMac") - 1) == 0) {
+        io_service_t avd = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching("AppleAVD"));
+        if (!avd) return;
+        IOObjectRelease(avd);
+    }
+    h264_available = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
 }
 
 void ot_close(void *raw) {
@@ -42,7 +60,10 @@ void ot_close(void *raw) {
 void *ot_open(int codec, uint32_t width, uint32_t height, const uint8_t *sps,
               size_t ns, const uint8_t *pps, size_t np) {
     (void)width; (void)height;
-    if (!ot_supported(codec) || !ns || !np) return NULL;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    if (codec != 1 || !ns || !np) return NULL;
+    pthread_once(&once, check_device);
+    if (!h264_available) return NULL;
     Decoder *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
     const uint8_t *sets[] = { sps, pps };
@@ -59,18 +80,37 @@ void *ot_open(int codec, uint32_t width, uint32_t height, const uint8_t *sps,
     CFDictionaryRef spec = attribute(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder, kCFBooleanTrue);
     // Do not force an RGB conversion or rewrite the stream's range.
     CFDictionaryRef empty = CFDictionaryCreate(NULL,NULL,NULL,0,NULL,NULL);
-    CFDictionaryRef attrs = attribute(kCVPixelBufferIOSurfacePropertiesKey,empty);
+    CFDictionaryRef attrs = empty ? attribute(kCVPixelBufferIOSurfacePropertiesKey,empty) : NULL;
     VTDecompressionOutputCallbackRecord callback = { receive, NULL };
-    OSStatus err = VTDecompressionSessionCreate(NULL,d->format,spec,attrs,&callback,&d->vt);
-    CFRelease(attrs); CFRelease(empty); CFRelease(spec);
+    OSStatus err = spec && attrs
+        ? VTDecompressionSessionCreate(NULL,d->format,spec,attrs,&callback,&d->vt)
+        : kVTAllocationFailedErr;
+    if (attrs) CFRelease(attrs);
+    if (empty) CFRelease(empty);
+    if (spec) CFRelease(spec);
+    if (err || !d->vt) { ot_close(d); return NULL; }
     CFTypeRef hardware = NULL;
-    if (!err) err = VTSessionCopyProperty(d->vt, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-                                          NULL, &hardware);
+    err = VTSessionCopyProperty(d->vt, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                                NULL, &hardware);
     int active = !err && hardware && CFEqual(hardware, kCFBooleanTrue);
     if (hardware) CFRelease(hardware);
     if (!active) { ot_close(d); return NULL; }
     VTSessionSetProperty(d->vt, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
     return d;
+}
+
+int ot_supported(int codec) {
+    // Probe actual hardware-only session creation with baseline H.264
+    // parameter sets (128x128, 4:2:0). No pixels or stream state are shared
+    // with the real decoder. Transient session failures are not cached.
+    static const uint8_t sps[] = {
+        103, 66, 192, 11, 218, 8, 17, 176, 17, 0, 0, 3, 0, 1, 0, 0, 3, 0, 60, 143, 20, 42, 160
+    };
+    static const uint8_t pps[] = {104, 206, 15, 200};
+    void *session = ot_open(codec, 128, 128, sps, sizeof(sps), pps, sizeof(pps));
+    if (!session) return 0;
+    ot_close(session);
+    return 1;
 }
 
 int ot_submit(void *raw, const uint8_t *data, size_t len, ot_frame *out) {
