@@ -188,6 +188,7 @@ pub(super) struct ClientClipboardBackend {
     format_lists_sent: u64,
     format_lists_acknowledged: u64,
     formats_dirty: bool,
+    monitor_ready: bool,
     paste_requested: bool,
     pending_paste: Option<u64>,
     ready_paste: Option<u64>,
@@ -240,6 +241,7 @@ impl ClientClipboardBackend {
             format_lists_sent: 0,
             format_lists_acknowledged: 0,
             formats_dirty: false,
+            monitor_ready: false,
             paste_requested: false,
             pending_paste: None,
             ready_paste: None,
@@ -423,6 +425,8 @@ impl CliprdrBackend for ClientClipboardBackend {
     fn on_request_format_list(&mut self) {
         // The CLIPRDR initialization sequence requires the client to advertise
         // its current clipboard formats, even when the list is empty.
+        self.monitor_ready = true;
+        self.formats_dirty = true;
         self.send_local_format_list();
     }
 
@@ -1432,6 +1436,11 @@ pub(super) fn advertise_local_clipboard_text(
         } else {
             backend.set_local_text(text);
         }
+        if !backend.monitor_ready {
+            // The server only accepts and acknowledges format lists after Monitor
+            // Ready, whose handler advertises this cached content.
+            return Ok(Vec::new());
+        }
     }
     let svc_messages = cliprdr
         .initiate_copy(&text_clipboard_formats())
@@ -1481,6 +1490,9 @@ pub(super) fn advertise_local_clipboard_data(
     let formats = image_clipboard_formats(data.format);
     if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
         backend.set_local_data(data);
+        if !backend.monitor_ready {
+            return Ok(Vec::new());
+        }
     }
 
     // If CLIPRDR is not fully ready yet, the backend keeps the data and the

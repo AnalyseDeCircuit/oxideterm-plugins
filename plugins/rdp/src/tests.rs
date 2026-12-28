@@ -1419,3 +1419,124 @@ fn clipboard_paste_shortcut_is_one_complete_control_v_sequence() {
         ]
     );
 }
+
+fn clipboard_test_stage() -> (
+    ActiveStage,
+    tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
+    ClientRdpOutputSender,
+    ClientRdpOutputReceiver,
+) {
+    let (input_tx, input_rx) = tokio_mpsc::unbounded_channel();
+    let (output_tx, output_rx) = client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
+    let backend = ClientClipboardBackend::new(
+        input_tx,
+        output_tx.clone(),
+        RemoteDesktopSessionOptions::default().clipboard,
+    );
+    let mut static_channels = ironrdp::svc::StaticChannelSet::new();
+    static_channels.insert(CliprdrClient::new(Box::new(backend)));
+    static_channels.attach_channel_id(std::any::TypeId::of::<CliprdrClient>(), 1004);
+    let stage = ActiveStageBuilder {
+        static_channels,
+        user_channel_id: 1002,
+        io_channel_id: 1003,
+        message_channel_id: None,
+        share_id: 1,
+        compression_type: None,
+        enable_server_pointer: false,
+        pointer_software_rendering: false,
+    }
+    .build();
+    (stage, input_rx, output_tx, output_rx)
+}
+
+fn receive_clipboard_pdu(stage: &mut ActiveStage, pdu: ironrdp::cliprdr::pdu::ClipboardPdu<'_>) {
+    use ironrdp::svc::SvcProcessor as _;
+    let payload = ironrdp_core::encode_vec(&pdu).unwrap();
+    stage
+        .get_svc_processor_mut::<CliprdrClient>()
+        .unwrap()
+        .process(&payload)
+        .unwrap();
+}
+
+fn assert_paste_shortcut_ready(
+    stage: &mut ActiveStage,
+    input_rx: &mut tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
+) {
+    let RdpInputEvent::PasteClipboard(generation) = input_rx.try_recv().unwrap() else {
+        panic!("the acknowledged format list must release the paste shortcut");
+    };
+    assert!(
+        stage
+            .get_svc_processor_mut::<CliprdrClient>()
+            .unwrap()
+            .downcast_backend_mut::<ClientClipboardBackend>()
+            .unwrap()
+            .take_ready_paste(generation)
+    );
+}
+
+#[test]
+fn clipboard_synced_before_monitor_ready_still_completes_the_handshake_and_pastes() {
+    use ironrdp::cliprdr::pdu::{ClipboardPdu, FormatListResponse};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Early {
+        Nothing,
+        Text,
+        Image,
+        Paste,
+    }
+    for early in [Early::Nothing, Early::Text, Early::Image, Early::Paste] {
+        let (mut stage, mut input_rx, output_tx, _output_rx) = clipboard_test_stage();
+        // The host pushes the local clipboard as soon as the first frame arrives.
+        let sent = match early {
+            Early::Nothing => Vec::new(),
+            Early::Text => {
+                advertise_local_clipboard_text(&mut stage, "early".into(), false, &output_tx)
+                    .unwrap()
+            }
+            Early::Image => advertise_local_clipboard_data(
+                &mut stage,
+                RemoteDesktopClipboardData {
+                    format: RemoteDesktopClipboardFormat::ImagePng,
+                    bytes: tiny_png_bytes(),
+                },
+            )
+            .unwrap(),
+            Early::Paste => {
+                advertise_local_clipboard_text(&mut stage, "early".into(), true, &output_tx)
+                    .unwrap()
+            }
+        };
+        assert!(sent.is_empty(), "{early:?}: sent before Monitor Ready");
+
+        receive_clipboard_pdu(&mut stage, ClipboardPdu::MonitorReady);
+        let RdpInputEvent::Clipboard(message) = input_rx.try_recv().unwrap() else {
+            panic!("{early:?}: Monitor Ready must request the initial format list");
+        };
+        let reply = process_clipboard_message(&mut stage, message).unwrap();
+        assert!(
+            !reply.is_empty(),
+            "{early:?}: Monitor Ready was not answered"
+        );
+        receive_clipboard_pdu(
+            &mut stage,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        if matches!(early, Early::Paste) {
+            assert_paste_shortcut_ready(&mut stage, &mut input_rx);
+        }
+        assert!(input_rx.try_recv().is_err(), "{early:?}");
+
+        let sent =
+            advertise_local_clipboard_text(&mut stage, "later".into(), true, &output_tx).unwrap();
+        assert!(!sent.is_empty(), "{early:?}");
+        receive_clipboard_pdu(
+            &mut stage,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        assert_paste_shortcut_ready(&mut stage, &mut input_rx);
+    }
+}
