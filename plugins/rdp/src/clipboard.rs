@@ -195,6 +195,7 @@ pub(super) struct ClientClipboardBackend {
     local_data: Option<RemoteDesktopClipboardData>,
     remote_text_format: Option<ClipboardFormatId>,
     remote_data_format: Option<RdpClipboardDataFormat>,
+    pending_files: Option<(String, Vec<LocalClipboardFile>)>,
     local_files: Option<PinnedLocalClipboardFiles>,
     local_file_transfer_id: Option<String>,
     locked_local_files: BTreeMap<u32, PinnedLocalClipboardFiles>,
@@ -248,6 +249,7 @@ impl ClientClipboardBackend {
             local_data: None,
             remote_text_format: None,
             remote_data_format: None,
+            pending_files: None,
             local_files: None,
             local_file_transfer_id: None,
             locked_local_files: BTreeMap::new(),
@@ -266,6 +268,7 @@ impl ClientClipboardBackend {
         self.formats_dirty = true;
         self.local_text = Some(windows_clipboard_text(text.expose_secret()).into());
         self.local_data = None;
+        self.pending_files = None;
         self.local_files = None;
         self.local_file_transfer_id = None;
     }
@@ -287,7 +290,8 @@ impl ClientClipboardBackend {
 
     pub(super) fn record_format_list_sent(&mut self) {
         self.format_lists_sent += 1;
-        self.formats_dirty = false;
+        // The empty initialization list cannot advertise files until its ACK.
+        self.formats_dirty = self.pending_files.is_some();
         if self.paste_requested {
             self.pending_paste = Some(self.format_lists_sent);
             self.paste_requested = false;
@@ -310,21 +314,29 @@ impl ClientClipboardBackend {
         self.formats_dirty = true;
         self.local_text = None;
         self.local_data = Some(data);
+        self.pending_files = None;
         self.local_files = None;
         self.local_file_transfer_id = None;
     }
 
-    fn set_local_files(
-        &mut self,
-        transfer_id: String,
-        paths: Vec<PathBuf>,
-    ) -> Result<Vec<FileDescriptor>, String> {
+    fn set_local_files(&mut self, transfer_id: String, paths: Vec<PathBuf>) -> Result<(), String> {
         if !self.options.files {
             return Err("RDP clipboard file redirection is disabled.".to_string());
         }
         let files = collect_local_clipboard_files(paths)?;
+        self.cancel_pending_paste();
+        self.formats_dirty = true;
+        self.local_text = None;
+        self.local_data = None;
+        self.local_files = None;
+        self.local_file_transfer_id = None;
+        // Unadvertised files must not answer lock or content requests.
+        self.pending_files = Some((transfer_id, files));
+        Ok(())
+    }
 
-        let descriptors = files
+    fn file_descriptors(files: &[LocalClipboardFile]) -> Vec<FileDescriptor> {
+        files
             .iter()
             .map(|file| {
                 let attributes = if file.directory {
@@ -340,14 +352,7 @@ impl ClientClipboardBackend {
                 }
                 descriptor
             })
-            .collect();
-        self.cancel_pending_paste();
-        self.formats_dirty = true;
-        self.local_text = None;
-        self.local_data = None;
-        self.local_files = Some(PinnedLocalClipboardFiles::new(Arc::new(files)));
-        self.local_file_transfer_id = Some(transfer_id);
-        Ok(descriptors)
+            .collect()
     }
 
     fn report_file_transfer_failure(&self, transfer_id: String, message: String) {
@@ -394,9 +399,7 @@ impl CliprdrBackend for ClientClipboardBackend {
     }
 
     fn on_ready(&mut self) {
-        // CLIPRDR may become ready after the UI has already supplied local
-        // clipboard text. Advertise the cached formats once the channel is
-        // usable so the server can request that text immediately.
+        // Flush files or a newer offer that arrived while awaiting the first ACK.
         if self.formats_dirty || self.format_lists_sent == 0 {
             self.send_local_format_list();
         }
@@ -409,6 +412,20 @@ impl CliprdrBackend for ClientClipboardBackend {
             return;
         }
         self.format_lists_acknowledged += 1;
+        if !ok && self.formats_dirty {
+            // A rejected handshake has no on_ready callback to flush deferred offers.
+            self.formats_dirty = false;
+            if let Some((id, _)) = self.pending_files.take() {
+                self.report_file_transfer_failure(
+                    id,
+                    "RDP clipboard initialization rejected.".into(),
+                );
+            }
+            if self.paste_requested {
+                self.paste_requested = false;
+                report_text_paste_failure(&self.output_tx);
+            }
+        }
         if self.pending_paste == Some(self.format_lists_acknowledged) {
             let generation = self.pending_paste.take().unwrap();
             if ok {
@@ -425,6 +442,9 @@ impl CliprdrBackend for ClientClipboardBackend {
     fn on_request_format_list(&mut self) {
         // The CLIPRDR initialization sequence requires the client to advertise
         // its current clipboard formats, even when the list is empty.
+        if self.monitor_ready && self.format_lists_sent != self.format_lists_acknowledged {
+            return;
+        }
         self.monitor_ready = true;
         self.formats_dirty = true;
         self.send_local_format_list();
@@ -438,6 +458,8 @@ impl CliprdrBackend for ClientClipboardBackend {
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
         self.cancel_pending_paste();
+        self.pending_files = None;
+        self.formats_dirty = false;
         self.remote_copy_generation = self.remote_copy_generation.wrapping_add(1);
         self.remote_text_format = None;
         self.remote_data_format = None;
@@ -536,8 +558,10 @@ impl CliprdrBackend for ClientClipboardBackend {
 
     fn on_lock(&mut self, data_id: LockDataId) {
         if let Some(local) = self.local_files.as_ref() {
-            self.locked_local_files
-                .insert(data_id.0, PinnedLocalClipboardFiles::new(Arc::clone(&local.files)));
+            self.locked_local_files.insert(
+                data_id.0,
+                PinnedLocalClipboardFiles::new(Arc::clone(&local.files)),
+            );
         }
     }
 
@@ -648,6 +672,14 @@ impl ClientClipboardBackend {
     }
 
     fn cancel_transfer(&mut self, transfer_id: &str) {
+        if self
+            .pending_files
+            .as_ref()
+            .is_some_and(|(id, _)| id == transfer_id)
+        {
+            self.pending_files = None;
+            self.formats_dirty = false;
+        }
         if self.local_file_transfer_id.as_deref() == Some(transfer_id) {
             self.local_file_transfer_id = None;
             self.local_files = None;
@@ -1348,6 +1380,57 @@ mod file_transfer_tests {
     }
 }
 
+fn flush_local_clipboard(active_stage: &mut ActiveStage) -> SessionResult<Vec<ActiveStageOutput>> {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+        return Ok(Vec::new());
+    };
+    let ready = cliprdr.is_ready();
+    let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() else {
+        return Ok(Vec::new());
+    };
+    // Until the first ACK, initiate_copy repeats the entire initialization batch.
+    // Queued callbacks are wakeups: only the latest local offer is authoritative.
+    if !backend.monitor_ready
+        || (!ready && backend.format_lists_sent != backend.format_lists_acknowledged)
+        || (!backend.formats_dirty && backend.format_lists_sent != 0)
+    {
+        return Ok(Vec::new());
+    }
+    let messages = if ready && let Some((id, files)) = backend.pending_files.take() {
+        let result = cliprdr.initiate_file_copy(ClientClipboardBackend::file_descriptors(&files));
+        let backend = cliprdr
+            .downcast_backend_mut::<ClientClipboardBackend>()
+            .expect("CLIPRDR retains its backend during copy");
+        match result {
+            Ok(messages) => {
+                backend.local_files = Some(PinnedLocalClipboardFiles::new(Arc::new(files)));
+                backend.local_file_transfer_id = Some(id);
+                backend.record_format_list_sent();
+                messages
+            }
+            Err(error) => {
+                backend.formats_dirty = false;
+                backend.report_file_transfer_failure(
+                    id,
+                    format!("RDP clipboard file transfer could not start: {error}"),
+                );
+                return Ok(Vec::new());
+            }
+        }
+    } else {
+        let formats = backend.local_formats();
+        let messages = cliprdr
+            .initiate_copy(&formats)
+            .map_err(|error| session::custom_err!("CLIPRDR initiate copy", error))?;
+        cliprdr
+            .downcast_backend_mut::<ClientClipboardBackend>()
+            .expect("CLIPRDR retains its backend during copy")
+            .record_format_list_sent();
+        messages
+    };
+    response_frame_output(active_stage.process_svc_processor_messages(messages)?)
+}
+
 pub(super) fn process_clipboard_message(
     active_stage: &mut ActiveStage,
     message: ClipboardMessage,
@@ -1356,23 +1439,9 @@ pub(super) fn process_clipboard_message(
         let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
             return Ok(Vec::new());
         };
-        let sends_format_list = matches!(
-            &message,
-            ClipboardMessage::SendInitiateCopy(_) | ClipboardMessage::SendInitiateFileCopy(_)
-        );
-        let messages = match message {
-            ClipboardMessage::SendInitiateCopy(mut formats) => {
-                if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-                    if !backend.formats_dirty && backend.format_lists_sent > 0 {
-                        return Ok(Vec::new());
-                    }
-                    formats = backend.local_formats();
-                }
-                Some(
-                    cliprdr
-                        .initiate_copy(&formats)
-                        .map_err(|error| session::custom_err!("CLIPRDR initiate copy", error))?,
-                )
+        match message {
+            ClipboardMessage::SendInitiateCopy(_) | ClipboardMessage::SendInitiateFileCopy(_) => {
+                return flush_local_clipboard(active_stage);
             }
             ClipboardMessage::SendFormatData(response) => Some(
                 cliprdr
@@ -1394,19 +1463,8 @@ pub(super) fn process_clipboard_message(
                     .submit_file_contents(response)
                     .map_err(|error| session::custom_err!("CLIPRDR file response", error))?,
             ),
-            ClipboardMessage::SendInitiateFileCopy(files) => Some(
-                cliprdr
-                    .initiate_file_copy(files)
-                    .map_err(|error| session::custom_err!("CLIPRDR initiate file copy", error))?,
-            ),
             ClipboardMessage::Error(_) => None,
-        };
-        if sends_format_list {
-            if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-                backend.record_format_list_sent();
-            }
         }
-        messages
     }) else {
         return Ok(Vec::new());
     };
@@ -1436,20 +1494,8 @@ pub(super) fn advertise_local_clipboard_text(
         } else {
             backend.set_local_text(text);
         }
-        if !backend.monitor_ready {
-            // The server only accepts and acknowledges format lists after Monitor
-            // Ready, whose handler advertises this cached content.
-            return Ok(Vec::new());
-        }
     }
-    let svc_messages = cliprdr
-        .initiate_copy(&text_clipboard_formats())
-        .map_err(|error| session::custom_err!("CLIPRDR initiate text copy", error))?;
-    if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-        backend.record_format_list_sent();
-    }
-    let frame = active_stage.process_svc_processor_messages(svc_messages)?;
-    response_frame_output(frame)
+    flush_local_clipboard(active_stage)
 }
 
 fn report_text_paste_failure(output_tx: &ClientRdpOutputSender) {
@@ -1487,24 +1533,10 @@ pub(super) fn advertise_local_clipboard_data(
     let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
         return Ok(Vec::new());
     };
-    let formats = image_clipboard_formats(data.format);
     if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
         backend.set_local_data(data);
-        if !backend.monitor_ready {
-            return Ok(Vec::new());
-        }
     }
-
-    // If CLIPRDR is not fully ready yet, the backend keeps the data and the
-    // initialization callback will advertise it later.
-    let Ok(svc_messages) = cliprdr.initiate_copy(&formats) else {
-        return Ok(Vec::new());
-    };
-    if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-        backend.record_format_list_sent();
-    }
-    let frame = active_stage.process_svc_processor_messages(svc_messages)?;
-    response_frame_output(frame)
+    flush_local_clipboard(active_stage)
 }
 
 pub(super) fn advertise_local_clipboard_files(
@@ -1515,33 +1547,13 @@ pub(super) fn advertise_local_clipboard_files(
     let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
         return Ok(Vec::new());
     };
-    let descriptors = match cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-        Some(backend) => match backend.set_local_files(transfer_id.clone(), paths) {
-            Ok(descriptors) => descriptors,
-            Err(message) => {
-                backend.report_file_transfer_failure(transfer_id, message);
-                return Ok(Vec::new());
-            }
-        },
-        None => return Ok(Vec::new()),
-    };
-    let svc_messages = match cliprdr.initiate_file_copy(descriptors) {
-        Ok(messages) => messages,
-        Err(error) => {
-            if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-                backend.report_file_transfer_failure(
-                    transfer_id,
-                    format!("RDP clipboard file transfer could not start: {error}"),
-                );
-            }
-            return Ok(Vec::new());
-        }
-    };
-    if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>() {
-        backend.record_format_list_sent();
+    if let Some(backend) = cliprdr.downcast_backend_mut::<ClientClipboardBackend>()
+        && let Err(message) = backend.set_local_files(transfer_id.clone(), paths)
+    {
+        backend.report_file_transfer_failure(transfer_id, message);
+        return Ok(Vec::new());
     }
-    let frame = active_stage.process_svc_processor_messages(svc_messages)?;
-    response_frame_output(frame)
+    flush_local_clipboard(active_stage)
 }
 
 pub(super) fn cancel_clipboard_transfer(active_stage: &mut ActiveStage, transfer_id: &str) {

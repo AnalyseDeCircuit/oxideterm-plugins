@@ -1420,7 +1420,9 @@ fn clipboard_paste_shortcut_is_one_complete_control_v_sequence() {
     );
 }
 
-fn clipboard_test_stage() -> (
+fn clipboard_test_stage(
+    files: bool,
+) -> (
     ActiveStage,
     tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
     ClientRdpOutputSender,
@@ -1428,11 +1430,9 @@ fn clipboard_test_stage() -> (
 ) {
     let (input_tx, input_rx) = tokio_mpsc::unbounded_channel();
     let (output_tx, output_rx) = client_rdp_output_channel(RDP_CLIENT_OUTPUT_QUEUE_CAPACITY);
-    let backend = ClientClipboardBackend::new(
-        input_tx,
-        output_tx.clone(),
-        RemoteDesktopSessionOptions::default().clipboard,
-    );
+    let mut options = RemoteDesktopSessionOptions::default().clipboard;
+    options.files = files;
+    let backend = ClientClipboardBackend::new(input_tx, output_tx.clone(), options);
     let mut static_channels = ironrdp::svc::StaticChannelSet::new();
     static_channels.insert(CliprdrClient::new(Box::new(backend)));
     static_channels.attach_channel_id(std::any::TypeId::of::<CliprdrClient>(), 1004);
@@ -1489,7 +1489,7 @@ fn clipboard_synced_before_monitor_ready_still_completes_the_handshake_and_paste
         Paste,
     }
     for early in [Early::Nothing, Early::Text, Early::Image, Early::Paste] {
-        let (mut stage, mut input_rx, output_tx, _output_rx) = clipboard_test_stage();
+        let (mut stage, mut input_rx, output_tx, _output_rx) = clipboard_test_stage(false);
         // The host pushes the local clipboard as soon as the first frame arrives.
         let sent = match early {
             Early::Nothing => Vec::new(),
@@ -1538,5 +1538,76 @@ fn clipboard_synced_before_monitor_ready_still_completes_the_handshake_and_paste
             ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
         );
         assert_paste_shortcut_ready(&mut stage, &mut input_rx);
+    }
+}
+
+#[test]
+fn clipboard_files_wait_for_initial_ack_and_only_the_latest_offer_is_advertised() {
+    use ironrdp::cliprdr::pdu::{ClipboardPdu, FormatListResponse};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.txt");
+    std::fs::write(&path, b"example").unwrap();
+    let file_format: Vec<_> = "FileGroupDescriptorW"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for replace in [false, true] {
+        let (mut stage, mut rx, tx, output) = clipboard_test_stage(true);
+        assert!(
+            advertise_local_clipboard_files(&mut stage, "early".into(), vec![path.clone()])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(output.control_rx.try_recv().is_err());
+        receive_clipboard_pdu(&mut stage, ClipboardPdu::MonitorReady);
+        let RdpInputEvent::Clipboard(init) = rx.try_recv().unwrap() else {
+            panic!("missing initialization")
+        };
+        let initial = process_clipboard_message(&mut stage, init).unwrap();
+        assert!(
+            matches!(initial.as_slice(), [ActiveStageOutput::ResponseFrame(frame)]
+            if !frame.windows(file_format.len()).any(|w| w == file_format))
+        );
+        if replace {
+            assert!(
+                advertise_local_clipboard_data(
+                    &mut stage,
+                    RemoteDesktopClipboardData::new(
+                        RemoteDesktopClipboardFormat::ImagePng,
+                        tiny_png_bytes()
+                    )
+                )
+                .unwrap()
+                .is_empty()
+            );
+            assert!(
+                advertise_local_clipboard_text(&mut stage, "latest".into(), true, &tx)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        receive_clipboard_pdu(
+            &mut stage,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        let RdpInputEvent::Clipboard(update) = rx.try_recv().unwrap() else {
+            panic!("missing deferred offer")
+        };
+        let reply = process_clipboard_message(&mut stage, update).unwrap();
+        assert!(
+            matches!(reply.as_slice(), [ActiveStageOutput::ResponseFrame(frame)]
+            if frame.windows(file_format.len()).any(|w| w == file_format) != replace)
+        );
+        assert!(rx.try_recv().is_err(), "initial ACK must not trigger paste");
+        receive_clipboard_pdu(
+            &mut stage,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        if replace {
+            assert_paste_shortcut_ready(&mut stage, &mut rx);
+        }
+        assert!(rx.try_recv().is_err());
+        assert!(output.control_rx.try_recv().is_err());
     }
 }
