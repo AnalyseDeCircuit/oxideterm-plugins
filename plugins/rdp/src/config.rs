@@ -49,7 +49,7 @@ pub(super) fn build_client_rdp_config(config: &RdpWorkerConfig) -> Result<Client
         relative_mouse_input: false,
         keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
-        keyboard_layout: 0,
+        keyboard_layout: keyboard_layout::current(),
         keyboard_functional_keys_count: 12,
         connection_type,
         ime_file_name: String::new(),

@@ -190,6 +190,10 @@ pub(super) fn remember_rdp_reconnect_state(
         config.size = normalized_rdp_desktop_size(*size);
         config.scale_factor = rdp_connector_scale_factor(*scale_factor);
     } else if let RemoteDesktopHelperRequest::UpdateDisplayLayout { layout } = request {
+        if layout.monitors.is_empty() || build_display_control_layout(layout).is_err() {
+            // An invalid hotplug notification must not poison a later reconnect.
+            return;
+        }
         // Multi-monitor topology is part of initial activation, so a controlled
         // reconnect must rebuild the connector with the latest local layout.
         config.monitor_layout = layout.clone();
@@ -207,7 +211,12 @@ pub(super) fn remember_rdp_reconnect_state(
 pub(super) fn normalized_rdp_desktop_size(size: RemoteDesktopSize) -> RemoteDesktopSize {
     let size = RemoteDesktopSize::clamped(size.width, size.height);
     let (width, height) = MonitorLayoutEntry::adjust_display_size(size.width, size.height);
-    RemoteDesktopSize { width, height }
+    // Display Control requires an even width. Keep the single-screen canvas
+    // even vertically too for servers that encode chroma in 2x2 blocks.
+    RemoteDesktopSize {
+        width,
+        height: height & !1,
+    }
 }
 
 pub(super) fn rdp_connector_scale_factor(scale_factor: Option<u32>) -> u32 {

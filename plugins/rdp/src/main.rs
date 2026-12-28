@@ -61,7 +61,7 @@ use ironrdp::{
 use ironrdp_cliprdr_format::bitmap::{dib_to_png, dibv5_to_png, png_to_cf_dib, png_to_cf_dibv5};
 use ironrdp_core::{IntoOwned as _, WriteBuf, impl_as_any};
 use ironrdp_displaycontrol::pdu::MonitorLayoutEntry;
-use ironrdp_tokio::{FramedWrite, split_tokio_framed};
+use ironrdp_tokio::FramedWrite;
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus, RemoteDesktopClipboardData,
     RemoteDesktopClipboardFormat, RemoteDesktopCursorShape, RemoteDesktopEndpoint,
@@ -97,6 +97,7 @@ mod egfx;
 mod event_writer;
 mod frame;
 mod input;
+mod keyboard_layout;
 mod reactivation;
 mod runtime;
 mod session_loop;
@@ -236,6 +237,8 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         return Ok(());
     }
 
+    #[cfg(target_os = "macos")]
+    keyboard_layout::capture_on_main_thread();
     let audio_routing = host_audio_routing.then(|| {
         let routing_writer = writer.clone();
         oxideterm_pcm_audio::HostAudioRoutingBridge::new(move |active, generation| {
@@ -265,7 +268,12 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
         request_rx,
     );
 
-    while let Some(request) = read_request_line(reader).map_err(|error| error.to_string())? {
+    let result = loop {
+        let request = match read_request_line(reader) {
+            Ok(Some(request)) => request,
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error.to_string()),
+        };
         if event_writer::video_request(&request) {
             continue;
         }
@@ -275,18 +283,17 @@ fn run_real_rdp_stdio(reader: &mut impl BufRead) -> Result<(), String> {
             }
             continue;
         }
-        let should_close = matches!(request, RemoteDesktopHelperRequest::Close);
-        if request_tx.send(request).is_err() {
-            break;
+        if matches!(request, RemoteDesktopHelperRequest::Close) || request_tx.send(request).is_err()
+        {
+            break Ok(());
         }
-        if should_close {
-            break;
-        }
-    }
+    };
 
     let _ = request_tx.send(RemoteDesktopHelperRequest::Close);
-    let _ = handle.join();
-    Ok(())
+    handle
+        .join()
+        .map_err(|_| "RDP session thread failed.".to_string())?;
+    result
 }
 
 struct RdpWorkerConfig {

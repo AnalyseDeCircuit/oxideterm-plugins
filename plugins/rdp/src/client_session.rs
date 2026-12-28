@@ -234,49 +234,63 @@ pub(super) async fn connect_native_rdp(
             }
         }
     };
-    let certificate = rdp_server_certificate(&config.destination, &tls_cert)?;
-    output_tx
-        .send_control(ClientRdpOutput::Event(
-            RemoteDesktopHelperEvent::ServerCertificate {
-                certificate: certificate.clone(),
-            },
-        ))
-        .map_err(|error| connector::custom_err!("publish RDP certificate challenge", error))?;
-    wait_for_rdp_authentication(input_rx, &mut deferred_inputs, &mut connector, &certificate)
-        .await?;
-    let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
-    let erased_stream: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(upgraded_stream);
-    let mut handshake = diagnostics::Handshake::start(erased_stream, leftover_bytes);
-    let server_public_key = ironrdp_tls::extract_tls_server_public_key(&tls_cert)
-        .ok_or_else(|| connector::general_err!("unable to extract TLS server public key"))?;
-    let connection_result = {
-        let mut network_client = ironrdp_tokio::reqwest::ReqwestNetworkClient::new();
-        let connect_finalize = ironrdp_tokio::connect_finalize(
-            upgraded,
-            connector,
-            &mut handshake,
-            &mut network_client,
-            connector::ServerName::new(config.destination.host().to_string()),
-            server_public_key.to_owned(),
-            config.session_options.rdp.negotiate_kerberos.then(|| {
-                connector::credssp::KerberosConfig {
-                    hostname: RDP_CLIENT_NAME.to_owned(),
-                    kdc_resolution: connector::credssp::KdcResolution::KdcUrl(None),
-                }
-            }),
-        );
-        tokio::pin!(connect_finalize);
-        loop {
-            tokio::select! {
-                result = &mut connect_finalize => break result,
-                input = input_rx.recv() => {
-                    defer_or_cancel_preconnection_input(input, &mut deferred_inputs)?;
+    let mut tls: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(upgraded_stream);
+    // Keep ownership of TLS across certificate rejection, cancellation and
+    // failed negotiation, including errors consuming the handshake observer.
+    let negotiated = async {
+        let certificate = rdp_server_certificate(&config.destination, &tls_cert)?;
+        output_tx
+            .send_control(ClientRdpOutput::Event(
+                RemoteDesktopHelperEvent::ServerCertificate {
+                    certificate: certificate.clone(),
+                },
+            ))
+            .map_err(|error| connector::custom_err!("publish RDP certificate challenge", error))?;
+        wait_for_rdp_authentication(input_rx, &mut deferred_inputs, &mut connector, &certificate)
+            .await?;
+        let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
+        let mut handshake = diagnostics::Handshake::start(&mut tls, leftover_bytes);
+        let server_public_key = ironrdp_tls::extract_tls_server_public_key(&tls_cert)
+            .ok_or_else(|| connector::general_err!("unable to extract TLS server public key"))?;
+        let connection_result = {
+            let mut network_client = ironrdp_tokio::reqwest::ReqwestNetworkClient::new();
+            let connect_finalize = ironrdp_tokio::connect_finalize(
+                upgraded,
+                connector,
+                &mut handshake,
+                &mut network_client,
+                connector::ServerName::new(config.destination.host().to_string()),
+                server_public_key.to_owned(),
+                config.session_options.rdp.negotiate_kerberos.then(|| {
+                    connector::credssp::KerberosConfig {
+                        hostname: RDP_CLIENT_NAME.to_owned(),
+                        kdc_resolution: connector::credssp::KdcResolution::KdcUrl(None),
+                    }
+                }),
+            );
+            tokio::pin!(connect_finalize);
+            loop {
+                tokio::select! {
+                    result = &mut connect_finalize => break result,
+                    input = input_rx.recv() => {
+                        defer_or_cancel_preconnection_input(input, &mut deferred_inputs)?;
+                    }
                 }
             }
+        };
+        let (outcome, upgraded_framed) =
+            diagnostics::Handshake::finish(handshake, connection_result)?;
+        Ok((outcome.into_connected()?, upgraded_framed.into_inner().1))
+    }
+    .await;
+    let (connection_result, leftover) = match negotiated {
+        Ok(result) => result,
+        Err(error) => {
+            shutdown_tls(&mut tls).await;
+            return Err(error);
         }
     };
-    let (outcome, upgraded_framed) = diagnostics::Handshake::finish(handshake, connection_result)?;
-    let connection_result = outcome.into_connected()?;
+    let upgraded_framed = ironrdp_tokio::TokioFramed::new_with_leftover(tls, leftover);
     for input in deferred_inputs {
         // Preserve resize and input events generated while the certificate
         // dialog was visible, after authentication has established the session.
@@ -561,7 +575,7 @@ mod monitor_layout_tests {
             assert!(layout.monitors()[0].is_primary());
             assert_eq!(
                 layout.monitors()[0].dimensions(),
-                (3152, 1941),
+                (3152, 1940),
                 "one active display must preserve the viewport; all monitors: {use_all_monitors}"
             );
             assert_eq!(layout.monitors()[0].desktop_scale_factor(), Some(100));
@@ -680,15 +694,49 @@ fn encode_pending_microphone_packets(
     )
 }
 
+async fn shutdown_tls(stream: &mut (impl AsyncWrite + Unpin)) {
+    // Both deadlines together stay below the host's two-second reap timeout.
+    match tokio::time::timeout(
+        Duration::from_millis(350),
+        tokio::io::AsyncWriteExt::shutdown(stream),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("[oxideterm:rdp] TLS shutdown failed: {:?}", error.kind()),
+        Err(_) => eprintln!("[oxideterm:rdp] TLS shutdown timed out"),
+    }
+}
+
 pub(super) async fn run_native_rdp_active_session(
-    framed: UpgradedRdpFramed,
+    mut framed: UpgradedRdpFramed,
     connection_result: ConnectionResult,
     latest_graphics_epoch: &mut u64,
     input_rx: &mut tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
     output_tx: &ClientRdpOutputSender,
     display: &Arc<Mutex<RdpDisplayState>>,
 ) -> SessionResult<ClientRdpControlFlow> {
-    let (mut reader, mut writer) = split_tokio_framed(framed);
+    let result = drive_active_session(
+        &mut framed,
+        connection_result,
+        latest_graphics_epoch,
+        input_rx,
+        output_tx,
+        display,
+    )
+    .await;
+    shutdown_tls(framed.get_inner_mut().0).await;
+    result
+}
+
+async fn drive_active_session(
+    framed: &mut UpgradedRdpFramed,
+    connection_result: ConnectionResult,
+    latest_graphics_epoch: &mut u64,
+    input_rx: &mut tokio_mpsc::UnboundedReceiver<RdpInputEvent>,
+    output_tx: &ClientRdpOutputSender,
+    display: &Arc<Mutex<RdpDisplayState>>,
+) -> SessionResult<ClientRdpControlFlow> {
     let mut image = DecodedImage::new(
         RDP_DECODED_FRAME_PIXEL_FORMAT,
         connection_result.desktop_size.width,
@@ -746,7 +794,7 @@ pub(super) async fn run_native_rdp_active_session(
                 flush_pending_rdp_graphics_updates(output_tx, &image, &mut frame_state)?;
                 Vec::new()
             }
-            frame = reader.read_pdu() => {
+            frame = framed.read_pdu() => {
                 let (action, payload) = frame
                     .map_err(|error| {
                         if rdp_frame_read_error_context(&error)
@@ -789,9 +837,6 @@ pub(super) async fn run_native_rdp_active_session(
                 input_rx.recv().await
             } => {
                 let input = input.ok_or_else(|| session::general_err!("RDP input channel closed"))?;
-                if reactivation.is_some() && matches!(input, RdpInputEvent::Close) {
-                    break 'session GracefulDisconnectReason::UserInitiated;
-                }
                 if frame_state.awaiting_reactivation && matches!(input, RdpInputEvent::Motion(_) | RdpInputEvent::FastPath(_) | RdpInputEvent::PasteClipboard(_)) {
                     // Preserve input order until the graphics/input handlers are active again.
                     // Close remains actionable even if the server stalls during negotiation.
@@ -804,10 +849,14 @@ pub(super) async fn run_native_rdp_active_session(
                         scale_factor,
                         physical_size,
                     } => {
-                        display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
-                            .resize(u32::from(width), u32::from(height), scale_factor, physical_size)
-                            .map_err(session::SessionError::encode)?;
-                        if !frame_state.awaiting_reactivation { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
+                        let result = display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
+                            .resize(u32::from(width), u32::from(height), scale_factor, physical_size);
+                        if result.is_err() {
+                            eprintln!("[oxideterm:rdp] invalid viewport ignored");
+                            Vec::new()
+                        } else {
+                            encode_pending_display_layout(&mut active_stage, display)?
+                        }
                     }
                     RdpInputEvent::Motion(pending) => {
                         let events = pending.lock().map_err(|_| session::general_err!("RDP motion unavailable"))?.take().unwrap_or_default();
@@ -851,9 +900,14 @@ pub(super) async fn run_native_rdp_active_session(
                         Vec::new()
                     }
                     RdpInputEvent::UpdateDisplayLayout(layout) => {
-                        display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
-                            .update_monitors(&layout).map_err(session::SessionError::encode)?;
-                        if !frame_state.awaiting_reactivation { encode_pending_display_layout(&mut active_stage, display)? } else { Vec::new() }
+                        let result = display.lock().map_err(|_| session::general_err!("DisplayControl state unavailable"))?
+                            .update_monitors(&layout);
+                        if result.is_err() {
+                            eprintln!("[oxideterm:rdp] invalid monitor layout ignored");
+                            Vec::new()
+                        } else {
+                            encode_pending_display_layout(&mut active_stage, display)?
+                        }
                     }
                     RdpInputEvent::MicrophoneReady => {
                         if let Some(response_frame) =
@@ -874,7 +928,16 @@ pub(super) async fn run_native_rdp_active_session(
                         send_client_rdp_base_frame(output_tx, &image, &mut frame_state, false)?;
                         Vec::new()
                     }
-                    RdpInputEvent::Close => active_stage.graceful_shutdown()?,
+                    RdpInputEvent::Close => {
+                        if !frame_state.awaiting_reactivation {
+                            let close = close_active_session(framed, &mut active_stage, &mut image, connection_result.io_channel_id);
+                            match tokio::time::timeout(Duration::from_millis(750), close).await {
+                                Ok(result) => result?,
+                                Err(_) => eprintln!("[oxideterm:rdp] shutdown response timed out"),
+                            }
+                        }
+                        break 'session GracefulDisconnectReason::UserInitiated;
+                    }
                 } }
             }
             _ = wait_for_pending_device_poll(
@@ -893,12 +956,17 @@ pub(super) async fn run_native_rdp_active_session(
         // keep routing finalization PDUs without holding pixels or input.
         if frame_state.awaiting_reactivation
             && (finalized
-                || outputs
-                    .iter()
-                    .any(|output| matches!(output, ActiveStageOutput::GraphicsUpdate(_))))
+                || reactivation.as_ref().is_some_and(|r| r.negotiated)
+                    && outputs
+                        .iter()
+                        .any(|output| matches!(output, ActiveStageOutput::GraphicsUpdate(_))))
         {
             frame_state.finish_reactivation();
             has_reactivated = true;
+            display
+                .lock()
+                .map_err(|_| session::general_err!("DisplayControl state unavailable"))?
+                .reactivating = false;
             outputs.extend(encode_pending_display_layout(&mut active_stage, display)?);
         }
         if finalized {
@@ -909,7 +977,7 @@ pub(super) async fn run_native_rdp_active_session(
         let mut regions = (!damage.is_empty()).then_some(damage);
         for output in outputs {
             match output {
-                ActiveStageOutput::ResponseFrame(frame) => writer
+                ActiveStageOutput::ResponseFrame(frame) => framed
                     .write_all(&frame)
                     .await
                     .map_err(|error| session::custom_err!("write response", error))?,
@@ -971,6 +1039,10 @@ pub(super) async fn run_native_rdp_active_session(
                     )?;
                 }
                 ActiveStageOutput::DeactivateAll => {
+                    display
+                        .lock()
+                        .map_err(|_| session::general_err!("DisplayControl state unavailable"))?
+                        .reactivating = true;
                     if reactivation
                         .as_ref()
                         .is_some_and(|activation| activation.negotiated)
@@ -1021,6 +1093,35 @@ pub(super) async fn run_native_rdp_active_session(
     Ok(ClientRdpControlFlow::TerminatedGracefully(
         disconnect_reason,
     ))
+}
+
+async fn close_active_session(
+    framed: &mut UpgradedRdpFramed,
+    stage: &mut ActiveStage,
+    image: &mut DecodedImage,
+    io_channel_id: u16,
+) -> SessionResult<()> {
+    // The output consumer has gone away. Finish ShutdownDenied and the
+    // disconnect ultimatum without trying to publish more pixels or input.
+    let mut outputs = stage.graceful_shutdown()?;
+    loop {
+        for output in outputs {
+            match output {
+                ActiveStageOutput::ResponseFrame(frame) => framed
+                    .write_all(&frame)
+                    .await
+                    .map_err(|error| session::custom_err!("write shutdown", error))?,
+                ActiveStageOutput::Terminate(_) | ActiveStageOutput::DeactivateAll => return Ok(()),
+                ActiveStageOutput::AutoReconnectCookie(mut cookie) => cookie.random_bits.zeroize(),
+                _ => {}
+            }
+        }
+        let (action, payload) = framed
+            .read_pdu()
+            .await
+            .map_err(|error| session::custom_err!("read shutdown", error))?;
+        outputs = process_server_frame(stage, image, action, &payload, io_channel_id)?;
+    }
 }
 
 pub(super) fn reset_graphics_base_after_reactivation(frame_state: &mut ClientRdpFrameState) {

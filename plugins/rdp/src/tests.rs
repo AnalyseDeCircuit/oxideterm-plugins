@@ -677,7 +677,7 @@ fn client_loop_forwards_display_changes_without_reconnecting() {
                 width: 3152,
                 height: 1941,
             },
-            (3152, 1941),
+            (3152, 1940),
         ),
         (
             RemoteDesktopSize {
@@ -720,18 +720,20 @@ fn client_loop_forwards_display_changes_without_reconnecting() {
             endpoint: RemoteDesktopEndpoint::new("example.test", 3389),
             transport_endpoint: None,
             shared_folder: None,
-        shared_folder_writable: false,
+            shared_folder_writable: false,
             socks_proxy: None,
-            size: RemoteDesktopSize {
-                width: 3840,
-                height: 2160,
-            },
+            size: requested,
             scale_factor: 100,
             graphics_epoch: 0,
             read_only: false,
             session_options: RemoteDesktopSessionOptions::default(),
             monitor_layout: RemoteDesktopMonitorLayout::default(),
         };
+        let initial = build_client_rdp_config(&config)
+            .unwrap()
+            .connector
+            .desktop_size;
+        assert_eq!((initial.width, initial.height), expected);
         request_tx
             .send(RemoteDesktopHelperRequest::Resize {
                 size: requested,

@@ -13,6 +13,7 @@ pub(super) struct RdpDisplayState {
     use_all_monitors: bool,
     limits: Option<(u32, u64)>,
     sent: Option<DisplayControlMonitorLayout>,
+    pub(super) reactivating: bool,
 }
 
 impl RdpDisplayState {
@@ -39,6 +40,7 @@ impl RdpDisplayState {
             use_all_monitors: all,
             limits: None,
             sent: None,
+            reactivating: false,
         })
     }
 
@@ -81,22 +83,31 @@ impl RdpDisplayState {
         &mut self,
         caps: DisplayControlCapabilities,
     ) -> ironrdp::pdu::PduResult<Vec<ironrdp::dvc::DvcMessage>> {
-        // The pinned public API exposes area only. MaxNumMonitors is the first u32 in
-        // the documented DISPLAYCONTROL_CAPS payload; read the public wire encoding.
-        let bytes = ironrdp_core::encode_vec(&caps).map_err(|e| ironrdp::pdu::encode_err!(e))?;
-        let count = ironrdp_core::ReadCursor::new(&bytes).read_u32();
-        self.limits = Some((count, caps.max_monitor_area()));
-        self.sent = None;
-        let update = self
-            .take_update()
-            .map_err(|reason| ironrdp::pdu::pdu_other_err!("DisplayControl limits", reason))?;
+        self.limits = Some((caps.max_num_monitors(), caps.max_monitor_area()));
+        // Repeated CAPS during a resize must not initiate another resize.
+        let update = self.supported_update();
         Ok(update
             .into_iter()
             .map(|pdu| Box::new(pdu) as ironrdp::dvc::DvcMessage)
             .collect())
     }
 
-    pub(super) fn take_update(&mut self) -> Result<Option<DisplayControlPdu>, &'static str> {
+    fn supported_update(&mut self) -> Option<DisplayControlPdu> {
+        if self.reactivating {
+            return None;
+        }
+        match self.take_update() {
+            Ok(update) => update,
+            Err(reason) => {
+                // Reject this request, not the session. The previous canvas
+                // remains usable and a later viewport may fit the limits.
+                eprintln!("[oxideterm:rdp] display update skipped: {reason}");
+                None
+            }
+        }
+    }
+
+    fn take_update(&mut self) -> Result<Option<DisplayControlPdu>, &'static str> {
         let Some((count, max_area)) = self.limits else {
             return Ok(None);
         };
@@ -186,8 +197,7 @@ pub(super) fn encode_pending_display_layout(
     let update = display
         .lock()
         .map_err(|_| session::general_err!("DisplayControl state unavailable"))?
-        .take_update()
-        .map_err(|reason| session::reason_err!("DisplayControl limits", "{reason}"))?;
+        .supported_update();
     let Some(update) = update else {
         return Ok(Vec::new());
     };
@@ -226,7 +236,13 @@ pub(super) fn build_display_control_layout(
         .monitors
         .iter()
         .map(|monitor| {
-            let mut entry = if monitor.primary {
+            let mut entry = if monitor.primary && layout.monitors.len() == 1 {
+                let size = normalized_rdp_desktop_size(RemoteDesktopSize {
+                    width: monitor.width,
+                    height: monitor.height,
+                });
+                MonitorLayoutEntry::new_primary(size.width, size.height)?
+            } else if monitor.primary {
                 MonitorLayoutEntry::new_primary(monitor.width, monitor.height)?
             } else {
                 MonitorLayoutEntry::new_secondary(monitor.width, monitor.height)?
@@ -352,14 +368,28 @@ mod tests {
         );
         topology.monitors.truncate(1);
         topology.monitors[0].width = 1800;
-        topology.monitors[0].height = 1000;
+        topology.monitors[0].height = 1001;
         state.update_monitors(&topology).unwrap();
         let Some(DisplayControlPdu::MonitorLayout(single)) = state.take_update().unwrap() else {
             panic!("missing single-monitor transition");
         };
         assert_eq!(single.monitors()[0].dimensions(), (1800, 1000));
+        assert!(
+            state
+                .capabilities(DisplayControlCapabilities::new(2, 8192, 8192).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        state.reactivating = true;
         state.resize(1600, 900, 150, None).unwrap();
-        let Some(DisplayControlPdu::MonitorLayout(resized)) = state.take_update().unwrap() else {
+        assert!(
+            state
+                .capabilities(DisplayControlCapabilities::new(2, 8192, 8192).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        state.reactivating = false;
+        let Some(DisplayControlPdu::MonitorLayout(resized)) = state.supported_update() else {
             panic!("single-monitor resizing did not resume");
         };
         assert_eq!(resized.monitors()[0].dimensions(), (1600, 900));
@@ -400,11 +430,25 @@ mod tests {
                 &topology(),
             )
             .unwrap();
-            assert!(
-                initial
-                    .capabilities(DisplayControlCapabilities::new(count, factor, factor).unwrap())
-                    .is_err()
-            );
+            let response = initial
+                .capabilities(DisplayControlCapabilities::new(count, factor, factor).unwrap())
+                .unwrap();
+            assert!(response.is_empty());
+            assert_eq!(initial.take_update(), Err(reason));
+            initial
+                .update_monitors(&RemoteDesktopMonitorLayout {
+                    monitors: vec![oxideterm_remote_desktop::RemoteDesktopMonitor {
+                        width: 1280,
+                        height: 720,
+                        ..topology().monitors.remove(0)
+                    }],
+                })
+                .unwrap();
+            let Some(DisplayControlPdu::MonitorLayout(recovered)) = initial.take_update().unwrap()
+            else {
+                panic!("missing display update after rejected topology");
+            };
+            assert_eq!(recovered.monitors()[0].dimensions(), (1280, 720));
         }
     }
 

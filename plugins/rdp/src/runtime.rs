@@ -63,7 +63,9 @@ pub(super) fn run_rdp_worker(
             client.output_rx,
             &mut config,
             read_only,
-        )?;
+        );
+        // The channel callbacks also own input senders. Dropping ours on an
+        // IPC error would leave the network thread alive without a consumer.
         let _ = client.input_tx.send(RdpInputEvent::Close);
         let graphics_epoch = client
             .join_handle
@@ -71,8 +73,9 @@ pub(super) fn run_rdp_worker(
             .map_err(|_| "RDP client thread failed.".to_string())?;
         config.graphics_epoch = config.graphics_epoch.max(graphics_epoch);
 
-        match exit {
+        match exit? {
             ClientRdpSessionExit::Closed => {
+                eprintln!("[oxideterm:rdp] disconnect source=host_close");
                 return send_event(
                     &writer,
                     RemoteDesktopHelperEvent::Disconnected {
@@ -81,6 +84,7 @@ pub(super) fn run_rdp_worker(
                 );
             }
             ClientRdpSessionExit::ReconnectRequested => {
+                eprintln!("[oxideterm:rdp] reconnect source=host_request");
                 config.graphics_epoch = config.graphics_epoch.saturating_add(1).max(1);
                 // Retire the old client first: dynamic resizes may have advanced its epoch.
                 // Publish the barrier before the replacement connection can produce pixels.
@@ -93,6 +97,7 @@ pub(super) fn run_rdp_worker(
                 reconnecting = true;
             }
             ClientRdpSessionExit::RemoteEnded(reason) => {
+                eprintln!("[oxideterm:rdp] disconnect source=remote_end");
                 return send_event(
                     &writer,
                     RemoteDesktopHelperEvent::Disconnected {
@@ -101,6 +106,9 @@ pub(super) fn run_rdp_worker(
                 );
             }
             ClientRdpSessionExit::ConnectionFailed { message, category } => {
+                eprintln!(
+                    "[oxideterm:rdp] disconnect source=session_failure category={category:?}"
+                );
                 return send_event(
                     &writer,
                     RemoteDesktopHelperEvent::ConnectionFailure {
