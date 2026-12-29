@@ -1,0 +1,17 @@
+{
+  "release": {
+    "version": "1.0.1",
+    "engines": {
+      "oxideterm": ">2.5.0"
+    },
+    "packages": [
+      {
+        "target": "any",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/remote-agent-v1.0.1/remote-agent-1.0.1-any.zip",
+        "checksum": "sha256:58246e2d6925d0fd15602a980f33b090764d0d55cfe5ea863acba2b3f448ce7e",
+        "size": 1796181
+      }
+    ]
+  },
+  "publishedAt": "2026-12-29T18:06:24Z"
+}
