@@ -8,7 +8,7 @@ for (const dictionary of Object.values(locales)) assert.deepEqual(Object.keys(di
 for (const [locale, dictionary] of Object.entries(manifest.contributes.connections[0].form.translations)) {
   for (const [key,value] of Object.entries(dictionary)) assert.equal(value, locales[locale][key]);
 }
-assert.equal(manifest.engines.oxideterm, '>2.2.4');
+assert.equal(manifest.engines.oxideterm, '>=2.7.0-beta.3');
 assert.equal(manifest.runtime.kind, 'process');
 assert.equal(manifest.id, 'com.oxideterm.mqtt');
 console.log('MQTT manifest and all 11 locale dictionaries checked.');

@@ -6,8 +6,8 @@
     "mqtt.username": "Username",
     "mqtt.password": "Password",
     "mqtt.client_id": "Client ID",
-    "mqtt.keep_alive": "Keep alive (seconds)",
-    "mqtt.clean_session": "Start a clean session",
+    "mqtt.keep_alive": "Keep alive (s)",
+    "mqtt.clean_session": "Clean session",
     "mqtt.connection_hint": "Leave the client ID empty to generate one per connection. Persistent sessions require a fixed ID. Use a different ID for each simultaneous client.",
     "mqtt.subscriptions": "Subscriptions",
     "mqtt.topic_filter": "Topic filter",
@@ -55,17 +55,22 @@
     "mqtt.tls_failed": "TLS verification failed. Check the hostname and system trust store.",
     "mqtt.network_failed": "The connection was interrupted. Retrying automatically.",
     "mqtt.retry": "Retry connection",
-    "mqtt.ca_pem": "Custom CA certificate (PEM, optional)"
+    "mqtt.ca_pem": "Custom CA certificate (PEM)",
+    "mqtt.section_broker": "Broker",
+    "mqtt.section_auth": "Authentication",
+    "mqtt.section_advanced": "Session & TLS",
+    "mqtt.optional": "Optional",
+    "mqtt.client_id_placeholder": "Auto-generated if blank"
   },
   "zh-CN": {
     "mqtt.host": "主机",
     "mqtt.port": "端口",
-    "mqtt.tls": "TLS 加密",
+    "mqtt.tls": "启用 TLS 加密",
     "mqtt.username": "用户名",
     "mqtt.password": "密码",
     "mqtt.client_id": "客户端 ID",
     "mqtt.keep_alive": "保活间隔（秒）",
-    "mqtt.clean_session": "使用全新会话",
+    "mqtt.clean_session": "全新会话",
     "mqtt.connection_hint": "客户端 ID 留空时每次连接自动生成。持久会话需要固定 ID；同时运行的客户端应使用不同 ID。",
     "mqtt.subscriptions": "订阅",
     "mqtt.topic_filter": "主题过滤器",
@@ -113,17 +118,22 @@
     "mqtt.tls_failed": "TLS 验证失败，请检查主机名和系统信任证书。",
     "mqtt.network_failed": "连接中断，正在自动重试。",
     "mqtt.retry": "重试连接",
-    "mqtt.ca_pem": "自定义 CA 证书（PEM，可选）"
+    "mqtt.ca_pem": "自定义 CA 证书（PEM）",
+    "mqtt.section_broker": "服务器",
+    "mqtt.section_auth": "身份认证",
+    "mqtt.section_advanced": "会话与 TLS",
+    "mqtt.optional": "可选",
+    "mqtt.client_id_placeholder": "留空则自动生成"
   },
   "zh-TW": {
     "mqtt.host": "主機",
     "mqtt.port": "連接埠",
-    "mqtt.tls": "TLS 加密",
+    "mqtt.tls": "啟用 TLS 加密",
     "mqtt.username": "使用者名稱",
     "mqtt.password": "密碼",
     "mqtt.client_id": "用戶端 ID",
     "mqtt.keep_alive": "保活間隔（秒）",
-    "mqtt.clean_session": "使用全新工作階段",
+    "mqtt.clean_session": "全新工作階段",
     "mqtt.connection_hint": "用戶端 ID 留空時每次連線自動產生。持續工作階段需要固定 ID；同時執行的用戶端應使用不同 ID。",
     "mqtt.subscriptions": "訂閱",
     "mqtt.topic_filter": "主題篩選器",
@@ -171,7 +181,12 @@
     "mqtt.tls_failed": "TLS 驗證失敗，請檢查主機名稱和系統信任憑證。",
     "mqtt.network_failed": "連線中斷，正在自動重試。",
     "mqtt.retry": "重試連線",
-    "mqtt.ca_pem": "自訂 CA 憑證（PEM，選填）"
+    "mqtt.ca_pem": "自訂 CA 憑證（PEM）",
+    "mqtt.section_broker": "伺服器",
+    "mqtt.section_auth": "身分驗證",
+    "mqtt.section_advanced": "工作階段與 TLS",
+    "mqtt.optional": "選填",
+    "mqtt.client_id_placeholder": "留空則自動產生"
   },
   "de": {
     "mqtt.host": "Host",
@@ -180,8 +195,8 @@
     "mqtt.username": "Benutzername",
     "mqtt.password": "Passwort",
     "mqtt.client_id": "Client-ID",
-    "mqtt.keep_alive": "Keep-alive (Sekunden)",
-    "mqtt.clean_session": "Neue Sitzung starten",
+    "mqtt.keep_alive": "Keep-alive (s)",
+    "mqtt.clean_session": "Neue Sitzung",
     "mqtt.connection_hint": "Ohne Client-ID wird je Verbindung eine erzeugt. Dauerhafte Sitzungen benötigen eine feste ID. Gleichzeitige Clients benötigen unterschiedliche IDs.",
     "mqtt.subscriptions": "Abonnements",
     "mqtt.topic_filter": "Themenfilter",
@@ -229,7 +244,12 @@
     "mqtt.tls_failed": "TLS-Prüfung fehlgeschlagen. Hostname und Systemzertifikate prüfen.",
     "mqtt.network_failed": "Verbindung unterbrochen. Automatischer Neuversuch.",
     "mqtt.retry": "Verbindung erneut versuchen",
-    "mqtt.ca_pem": "Eigenes CA-Zertifikat (PEM, optional)"
+    "mqtt.ca_pem": "Eigenes CA-Zertifikat (PEM)",
+    "mqtt.section_broker": "Broker",
+    "mqtt.section_auth": "Authentifizierung",
+    "mqtt.section_advanced": "Sitzung & TLS",
+    "mqtt.optional": "Optional",
+    "mqtt.client_id_placeholder": "Automatisch, falls leer"
   },
   "es-ES": {
     "mqtt.host": "Servidor",
@@ -238,8 +258,8 @@
     "mqtt.username": "Usuario",
     "mqtt.password": "Contraseña",
     "mqtt.client_id": "ID de cliente",
-    "mqtt.keep_alive": "Intervalo de mantenimiento (segundos)",
-    "mqtt.clean_session": "Iniciar sesión limpia",
+    "mqtt.keep_alive": "Keep alive (s)",
+    "mqtt.clean_session": "Sesión limpia",
     "mqtt.connection_hint": "Deje el ID vacío para generar uno por conexión. Las sesiones persistentes necesitan un ID fijo. Use distintos ID para clientes simultáneos.",
     "mqtt.subscriptions": "Suscripciones",
     "mqtt.topic_filter": "Filtro de temas",
@@ -287,7 +307,12 @@
     "mqtt.tls_failed": "Falló la verificación TLS. Revise el nombre del servidor y los certificados del sistema.",
     "mqtt.network_failed": "Conexión interrumpida. Reintentando automáticamente.",
     "mqtt.retry": "Reintentar conexión",
-    "mqtt.ca_pem": "Certificado CA personalizado (PEM, opcional)"
+    "mqtt.ca_pem": "Certificado CA personalizado (PEM)",
+    "mqtt.section_broker": "Servidor",
+    "mqtt.section_auth": "Autenticación",
+    "mqtt.section_advanced": "Sesión y TLS",
+    "mqtt.optional": "Opcional",
+    "mqtt.client_id_placeholder": "Automático si está vacío"
   },
   "fr-FR": {
     "mqtt.host": "Hôte",
@@ -296,8 +321,8 @@
     "mqtt.username": "Nom d’utilisateur",
     "mqtt.password": "Mot de passe",
     "mqtt.client_id": "ID client",
-    "mqtt.keep_alive": "Maintien de connexion (secondes)",
-    "mqtt.clean_session": "Ouvrir une nouvelle session",
+    "mqtt.keep_alive": "Keep-alive (s)",
+    "mqtt.clean_session": "Nouvelle session",
     "mqtt.connection_hint": "Laissez l’ID vide pour en générer un par connexion. Les sessions persistantes nécessitent un ID fixe. Utilisez des ID différents pour les clients simultanés.",
     "mqtt.subscriptions": "Abonnements",
     "mqtt.topic_filter": "Filtre de sujets",
@@ -345,7 +370,12 @@
     "mqtt.tls_failed": "La vérification TLS a échoué. Vérifiez le nom d’hôte et les certificats système.",
     "mqtt.network_failed": "Connexion interrompue. Nouvelle tentative automatique.",
     "mqtt.retry": "Réessayer la connexion",
-    "mqtt.ca_pem": "Certificat d’autorité personnalisé (PEM, facultatif)"
+    "mqtt.ca_pem": "Certificat CA personnalisé (PEM)",
+    "mqtt.section_broker": "Serveur",
+    "mqtt.section_auth": "Authentification",
+    "mqtt.section_advanced": "Session et TLS",
+    "mqtt.optional": "Facultatif",
+    "mqtt.client_id_placeholder": "Généré si vide"
   },
   "it": {
     "mqtt.host": "Host",
@@ -354,8 +384,8 @@
     "mqtt.username": "Nome utente",
     "mqtt.password": "Password",
     "mqtt.client_id": "ID client",
-    "mqtt.keep_alive": "Keep-alive (secondi)",
-    "mqtt.clean_session": "Avvia una nuova sessione",
+    "mqtt.keep_alive": "Keep-alive (s)",
+    "mqtt.clean_session": "Nuova sessione",
     "mqtt.connection_hint": "Lascia vuoto l’ID per generarne uno per connessione. Le sessioni persistenti richiedono un ID fisso. Usa ID diversi per client simultanei.",
     "mqtt.subscriptions": "Sottoscrizioni",
     "mqtt.topic_filter": "Filtro argomenti",
@@ -403,7 +433,12 @@
     "mqtt.tls_failed": "Verifica TLS non riuscita. Controlla il nome host e i certificati di sistema.",
     "mqtt.network_failed": "Connessione interrotta. Nuovo tentativo automatico.",
     "mqtt.retry": "Riprova connessione",
-    "mqtt.ca_pem": "Certificato CA personalizzato (PEM, facoltativo)"
+    "mqtt.ca_pem": "Certificato CA personalizzato (PEM)",
+    "mqtt.section_broker": "Broker",
+    "mqtt.section_auth": "Autenticazione",
+    "mqtt.section_advanced": "Sessione e TLS",
+    "mqtt.optional": "Facoltativo",
+    "mqtt.client_id_placeholder": "Generato se vuoto"
   },
   "ja": {
     "mqtt.host": "ホスト",
@@ -413,7 +448,7 @@
     "mqtt.password": "パスワード",
     "mqtt.client_id": "クライアント ID",
     "mqtt.keep_alive": "キープアライブ（秒）",
-    "mqtt.clean_session": "新しいセッションを開始",
+    "mqtt.clean_session": "クリーンセッション",
     "mqtt.connection_hint": "ID を空欄にすると接続ごとに生成します。永続セッションには固定 ID が必要です。同時接続では異なる ID を使ってください。",
     "mqtt.subscriptions": "購読",
     "mqtt.topic_filter": "トピックフィルター",
@@ -461,7 +496,12 @@
     "mqtt.tls_failed": "TLS 検証に失敗しました。ホスト名とシステムの信頼済み証明書を確認してください。",
     "mqtt.network_failed": "接続が切れました。自動的に再試行します。",
     "mqtt.retry": "接続を再試行",
-    "mqtt.ca_pem": "カスタム CA 証明書（PEM、省略可）"
+    "mqtt.ca_pem": "カスタム CA 証明書（PEM）",
+    "mqtt.section_broker": "ブローカー",
+    "mqtt.section_auth": "認証",
+    "mqtt.section_advanced": "セッションと TLS",
+    "mqtt.optional": "省略可",
+    "mqtt.client_id_placeholder": "空欄の場合は自動生成"
   },
   "ko": {
     "mqtt.host": "호스트",
@@ -470,8 +510,8 @@
     "mqtt.username": "사용자 이름",
     "mqtt.password": "비밀번호",
     "mqtt.client_id": "클라이언트 ID",
-    "mqtt.keep_alive": "연결 유지 간격(초)",
-    "mqtt.clean_session": "새 세션 시작",
+    "mqtt.keep_alive": "연결 유지 (초)",
+    "mqtt.clean_session": "클린 세션",
     "mqtt.connection_hint": "ID를 비워 두면 연결마다 생성합니다. 영구 세션에는 고정 ID가 필요합니다. 동시 연결에는 서로 다른 ID를 사용하세요.",
     "mqtt.subscriptions": "구독",
     "mqtt.topic_filter": "토픽 필터",
@@ -519,7 +559,12 @@
     "mqtt.tls_failed": "TLS 검증에 실패했습니다. 호스트 이름과 시스템 신뢰 인증서를 확인하세요.",
     "mqtt.network_failed": "연결이 끊겼습니다. 자동으로 다시 시도합니다.",
     "mqtt.retry": "다시 연결",
-    "mqtt.ca_pem": "사용자 지정 CA 인증서(PEM, 선택 사항)"
+    "mqtt.ca_pem": "사용자 지정 CA 인증서 (PEM)",
+    "mqtt.section_broker": "브로커",
+    "mqtt.section_auth": "인증",
+    "mqtt.section_advanced": "세션 및 TLS",
+    "mqtt.optional": "선택 사항",
+    "mqtt.client_id_placeholder": "비워 두면 자동 생성"
   },
   "pt-BR": {
     "mqtt.host": "Servidor",
@@ -528,8 +573,8 @@
     "mqtt.username": "Usuário",
     "mqtt.password": "Senha",
     "mqtt.client_id": "ID do cliente",
-    "mqtt.keep_alive": "Intervalo de manutenção (segundos)",
-    "mqtt.clean_session": "Iniciar sessão limpa",
+    "mqtt.keep_alive": "Keep alive (s)",
+    "mqtt.clean_session": "Sessão limpa",
     "mqtt.connection_hint": "Deixe o ID vazio para gerar um por conexão. Sessões persistentes exigem um ID fixo. Use IDs diferentes para clientes simultâneos.",
     "mqtt.subscriptions": "Assinaturas",
     "mqtt.topic_filter": "Filtro de tópicos",
@@ -577,7 +622,12 @@
     "mqtt.tls_failed": "A verificação TLS falhou. Verifique o nome do servidor e os certificados do sistema.",
     "mqtt.network_failed": "Conexão interrompida. Tentando novamente automaticamente.",
     "mqtt.retry": "Tentar conectar novamente",
-    "mqtt.ca_pem": "Certificado de CA personalizado (PEM, opcional)"
+    "mqtt.ca_pem": "Certificado CA personalizado (PEM)",
+    "mqtt.section_broker": "Broker",
+    "mqtt.section_auth": "Autenticação",
+    "mqtt.section_advanced": "Sessão e TLS",
+    "mqtt.optional": "Opcional",
+    "mqtt.client_id_placeholder": "Gerado automaticamente"
   },
   "vi": {
     "mqtt.host": "Máy chủ",
@@ -586,8 +636,8 @@
     "mqtt.username": "Tên người dùng",
     "mqtt.password": "Mật khẩu",
     "mqtt.client_id": "ID máy khách",
-    "mqtt.keep_alive": "Chu kỳ duy trì kết nối (giây)",
-    "mqtt.clean_session": "Bắt đầu phiên mới",
+    "mqtt.keep_alive": "Keep alive (giây)",
+    "mqtt.clean_session": "Phiên mới",
     "mqtt.connection_hint": "Để trống ID để tạo cho mỗi kết nối. Phiên lâu dài cần ID cố định. Dùng ID khác nhau cho các máy khách đồng thời.",
     "mqtt.subscriptions": "Đăng ký",
     "mqtt.topic_filter": "Bộ lọc chủ đề",
@@ -635,6 +685,11 @@
     "mqtt.tls_failed": "Xác minh TLS thất bại. Kiểm tra tên máy chủ và chứng chỉ tin cậy của hệ thống.",
     "mqtt.network_failed": "Kết nối bị gián đoạn. Đang tự động thử lại.",
     "mqtt.retry": "Thử kết nối lại",
-    "mqtt.ca_pem": "Chứng chỉ CA tùy chỉnh (PEM, không bắt buộc)"
+    "mqtt.ca_pem": "Chứng chỉ CA tùy chỉnh (PEM)",
+    "mqtt.section_broker": "Máy chủ",
+    "mqtt.section_auth": "Xác thực",
+    "mqtt.section_advanced": "Phiên & TLS",
+    "mqtt.optional": "Không bắt buộc",
+    "mqtt.client_id_placeholder": "Tự tạo nếu để trống"
   }
 }

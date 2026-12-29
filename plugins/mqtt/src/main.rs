@@ -27,6 +27,7 @@ async fn run() -> std::io::Result<()> {
     let mut sessions = HashMap::<String, session::Session>::new();
     let mut active = false;
     let mut credentials_allowed = false;
+    let mut state_seq: u64 = 0;
     let mut line = Zeroizing::new(Vec::new());
     loop {
         let remaining = (2 * 1024 * 1024 + 1 - line.len()) as u64;
@@ -36,6 +37,15 @@ async fn run() -> std::io::Result<()> {
                 if line.is_empty() || line.len()>2*1024*1024 { break; }
                 let Ok(mut envelope) = serde_json::from_slice::<Value>(&line) else { break; };
                 if envelope["protocolVersion"] != 1 { protocol::erase(&mut envelope); break; }
+                // Host replies to fire-and-forget callHostApi frames (e.g. pluginConnection.updateState)
+                // carry `payload.result` without `payload.kind`; consume them silently.
+                if envelope["payload"].get("result").is_some()
+                    && envelope["payload"].get("kind").is_none()
+                {
+                    protocol::erase(&mut envelope);
+                    line.zeroize();
+                    continue;
+                }
                 let request = envelope["payload"]["requestId"].clone();
                 let kind = &envelope["payload"]["kind"];
                 let mut stopping = false;
@@ -56,12 +66,20 @@ async fn run() -> std::io::Result<()> {
                         let id = args["instanceId"].as_str().unwrap_or("").to_string();
                         match kind["command"].as_str().unwrap_or("") {
                             "connection.open" if !id.is_empty() && args["typeId"]=="mqtt" => {
-                                if sessions.contains_key(&id) || sessions.len()>=16 { Err("instance_limit") }
+                                if !sessions.contains_key(&id) && sessions.len() >= 16 { Err("instance_limit") }
                                 else if args["credentials"].as_object().is_some_and(|v|!v.is_empty()) && !credentials_allowed { Err("permission_denied") }
                                 else { match config::options(args) {
-                                    Ok(options) => {
-                                        sessions.insert(id.clone(), session::Session::start(id, options, updates.clone()));
-                                        Ok(json!({"kind":"workbench","schema":ui::schema(&model::Model::default())}))
+                                    Ok(parsed) => {
+                                        // Reconnect reuses the same instanceId; tear down any prior session first.
+                                        if let Some(previous) = sessions.remove(&id) {
+                                            previous.close().await;
+                                        }
+                                        sessions.insert(id.clone(), session::Session::start(id, parsed, updates.clone()));
+                                        Ok(json!({
+                                            "kind": "workbench",
+                                            "status": "connecting",
+                                            "schema": ui::schema(&model::Model::default())
+                                        }))
                                     }
                                     Err(error) => Err(error),
                                 }}
@@ -97,6 +115,21 @@ async fn run() -> std::io::Result<()> {
             }
             Some(mut update) = incoming.recv() => {
                 if sessions.contains_key(&update.instance) {
+                    if let Some(state) = update.state_update.take() {
+                        state_seq = state_seq.wrapping_add(1);
+                        protocol::frame(&mut output, Value::Null, json!({
+                            "type": "callHostApi",
+                            "requestId": format!("mqtt-state-{state_seq}"),
+                            "namespace": "pluginConnection",
+                            "method": "updateState",
+                            "args": {
+                                "instanceId": update.instance,
+                                "status": state.status,
+                                "summary": state.summary,
+                                "error": state.error
+                            }
+                        })).await?;
+                    }
                     protocol::frame(&mut output, Value::Null, json!({"type":"registerContribution","registration":{
                         "registrationId":format!("mqtt-{}",update.instance),"pluginId":protocol::PLUGIN_ID,"kind":"tab",
                         "metadata":{"connectionId":update.instance,"schema":update.schema.take()}

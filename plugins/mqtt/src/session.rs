@@ -30,7 +30,16 @@ impl Drop for UiEvent {
 pub struct Update {
     pub instance: String,
     pub schema: Value,
+    pub state_update: Option<SessionStateSnapshot>,
 }
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionStateSnapshot {
+    pub status: &'static str,
+    pub summary: String,
+    pub error: Option<&'static str>,
+}
+
 impl Drop for Update {
     fn drop(&mut self) {
         protocol::erase(&mut self.schema);
@@ -38,10 +47,21 @@ impl Drop for Update {
 }
 
 impl Session {
-    pub fn start(instance: String, options: MqttOptions, updates: mpsc::Sender<Update>) -> Self {
+    pub fn start(
+        instance: String,
+        parsed: config::ParsedOptions,
+        updates: mpsc::Sender<Update>,
+    ) -> Self {
         let (commands, input) = mpsc::channel(64);
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(run(instance, options, input, updates, stopped));
+        let task = tokio::spawn(run(
+            instance,
+            parsed.mqtt,
+            parsed.endpoint_summary,
+            input,
+            updates,
+            stopped,
+        ));
         Self {
             commands,
             task,
@@ -70,9 +90,29 @@ fn qos(value: u8) -> QoS {
     }
 }
 
+fn session_state_snapshot(model: &Model, endpoint: &str) -> SessionStateSnapshot {
+    let summary = if model.subscriptions.is_empty() {
+        endpoint.to_string()
+    } else if model.subscriptions.len() == 1 {
+        format!("{endpoint} · 1 topic")
+    } else {
+        format!("{endpoint} · {} topics", model.subscriptions.len())
+    };
+    let error = match model.status {
+        "failed" | "reconnecting" => model.notice,
+        _ => None,
+    };
+    SessionStateSnapshot {
+        status: model.status,
+        summary,
+        error,
+    }
+}
+
 async fn run(
     instance: String,
     options: MqttOptions,
+    endpoint_summary: String,
     mut input: mpsc::Receiver<UiEvent>,
     updates: mpsc::Sender<Update>,
     mut stopped: oneshot::Receiver<()>,
@@ -80,6 +120,7 @@ async fn run(
     let (client, mut eventloop) = AsyncClient::new(options, 128);
     eventloop.network_options.set_connection_timeout(10);
     let mut model = Model::default();
+    let mut last_reported_state: Option<SessionStateSnapshot> = None;
     let mut waiting = VecDeque::<String>::new();
     let mut pending = BTreeMap::<u16, String>::new();
     let mut retry_at = Instant::now();
@@ -97,6 +138,7 @@ async fn run(
                     network_enabled = true;
                     retry_at = Instant::now();
                     backoff = 1;
+                    model.status = "reconnecting";
                     model.notice = None;
                 } else if let Err(error) = handle_ui(&mut model, &client, &mut waiting, &command.0) {
                     model.notice = Some(error);
@@ -162,9 +204,19 @@ async fn run(
                 dirty = true;
             }
             _ = refresh.tick(), if dirty => {
-                let update = Update { instance: instance.clone(), schema: ui::schema(&model) };
+                let next_state = session_state_snapshot(&model, &endpoint_summary);
+                let state_update = (last_reported_state.as_ref() != Some(&next_state))
+                    .then(|| next_state.clone());
+                let update = Update {
+                    instance: instance.clone(),
+                    schema: ui::schema(&model),
+                    state_update,
+                };
                 // Network progress never waits for the UI or stdout. Retry with the latest view.
-                if updates.try_send(update).is_ok() { dirty = false; }
+                if updates.try_send(update).is_ok() {
+                    last_reported_state = Some(next_state);
+                    dirty = false;
+                }
             }
         }
     }

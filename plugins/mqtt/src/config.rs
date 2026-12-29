@@ -5,7 +5,13 @@ use zeroize::Zeroizing;
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
 
-pub fn options(args: &Value) -> Result<MqttOptions, &'static str> {
+pub struct ParsedOptions {
+    pub mqtt: MqttOptions,
+    /// Non-sensitive endpoint summary displayed in the Active Sessions sidebar.
+    pub endpoint_summary: String,
+}
+
+pub fn options(args: &Value) -> Result<ParsedOptions, &'static str> {
     let config = &args["config"];
     let text = |key: &str| {
         config
@@ -69,7 +75,15 @@ pub fn options(args: &Value) -> Result<MqttOptions, &'static str> {
             Transport::tls(ca.as_bytes().to_vec(), None, None)
         });
     }
-    Ok(options)
+    let endpoint_summary = if tls {
+        format!("tls · {host}:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    Ok(ParsedOptions {
+        mqtt: options,
+        endpoint_summary,
+    })
 }
 
 pub fn valid_topic(value: &str, subscription: bool) -> bool {
