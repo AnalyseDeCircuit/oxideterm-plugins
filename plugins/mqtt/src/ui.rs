@@ -8,8 +8,11 @@ pub fn translations() -> Value {
 fn field(kind: &str, id: &str, label: &str, value: impl Into<Value>) -> Value {
     json!({"kind":kind,"id":id,"label":format!("@mqtt.{label}"),"value":value.into()})
 }
-fn button(id: &str, label: &str, disabled: bool) -> Value {
-    json!({"kind":"button","id":id,"label":format!("@mqtt.{label}"),"variant":"outline","disabled":disabled})
+fn search_field(id: &str, placeholder: &str, value: &str) -> Value {
+    json!({"kind":"searchBar","id":id,"placeholder":format!("@mqtt.{placeholder}"),"value":value})
+}
+fn button(id: &str, label: &str, icon: &str, variant: &str, disabled: bool) -> Value {
+    json!({"kind":"button","id":id,"label":format!("@mqtt.{label}"),"icon":icon,"variant":variant,"disabled":disabled})
 }
 fn select(id: &str, label: &str, value: &str, choices: &[(&str, &str)]) -> Value {
     json!({"kind":"select","id":id,"label":format!("@mqtt.{label}"),"value":value,
@@ -42,50 +45,91 @@ pub fn schema(model: &Model) -> Value {
             })
             .unwrap_or_default(),
     );
-    let mut status = vec![
-        json!({"kind":"statusBadge","label":format!("@mqtt.{}",model.status),"tone":if model.status=="connected" {"success"}else{"warning"}}),
+    let detail_language = (model.detail_format == "json").then_some("json");
+    let publish_language = (model.encoding == "json").then_some("json");
+    let mut toolbar_items = vec![
+        json!({"kind":"statusBadge","size":"small","label":format!("@mqtt.{}",model.status),"tone":if model.status=="connected" {"success"}else{"warning"}}),
         json!({"kind":"keyValue","label":"@mqtt.received","value":model.received}),
         json!({"kind":"keyValue","label":"@mqtt.published","value":model.sent}),
         json!({"kind":"keyValue","label":"@mqtt.evicted","value":model.evicted}),
-    ];
-    status = vec![
-        json!({"kind":"row","children":status}),
-        json!({"kind":"segmentedControl","id":"page","value":model.page,"options":[{"label":"@mqtt.messages","value":"messages"},{"label":"@mqtt.subscriptions","value":"subscriptions"}]}),
+        json!({"kind":"spacer"}),
+        json!({"kind":"tabs","id":"page","value":model.page,"options":[{"label":"@mqtt.messages","value":"messages"},{"label":"@mqtt.subscriptions","value":"subscriptions"}]}),
     ];
     if model.status != "connected" {
-        status.push(button("retry", "retry", false));
+        toolbar_items.push(button("retry", "retry", "refresh-cw", "outline", false));
     }
+    let mut session_controls = vec![json!({"kind":"toolbar","children":toolbar_items})];
     if let Some(notice) = model.notice {
-        status.push(json!({"kind":"alert","tone":"warning","text":format!("@mqtt.{notice}")}));
+        session_controls
+            .push(json!({"kind":"alert","tone":"warning","text":format!("@mqtt.{notice}")}));
     }
     let mut schema = json!({"componentVersion":1,"kind":"form","title":"MQTT","translations":translations(),"sections":[
-        {"id":"session","controls":status},
-        {"id":"subscriptions","title":"@mqtt.subscriptions","controls":[
-            {"kind":"row","children":[field("text","filter","topic_filter",model.subscription.as_str()),qos("qos",model.sub_qos),button("subscribe","subscribe",model.status!="connected")]},
-            {"kind":"table","id":"list","selectable":true,"rowKey":"id","value":model.selected_subscription,
-             "columnDefs":[{"key":"topic","label":"@mqtt.topic"},{"key":"qos","label":"QoS"}],
-             "rows":model.subscriptions.iter().map(|(topic,qos)|json!({"id":topic,"topic":topic,"qos":qos})).collect::<Vec<_>>()},
-            button("unsubscribe","unsubscribe",model.selected_subscription.is_empty() || model.status!="connected")
+        {"id":"session","controls":session_controls},
+        {"id":"subscriptions","controls":[
+            {"kind":"card","variant":"panel","label":"@mqtt.subscriptions","children":[
+                {"kind":"row","children":[
+                    field("text","filter","topic_filter",model.subscription.as_str()),
+                    qos("qos",model.sub_qos),
+                    button("subscribe","subscribe","plus","default",model.status!="connected")
+                ]},
+                {"kind":"table","id":"list","size":"default","selectable":true,"rowKey":"id","value":model.selected_subscription,
+                 "columnDefs":[
+                     {"key":"topic","label":"@mqtt.topic","style":"mono"},
+                     {"key":"qos","label":"QoS","style":"narrow","width":72,"align":"center"}
+                 ],
+                 "rows":model.subscriptions.iter().map(|(topic,qos)|json!({"id":topic,"topic":topic,"qos":qos})).collect::<Vec<_>>()},
+                {"kind":"row","children":[
+                    {"kind":"spacer"},
+                    button("unsubscribe","unsubscribe","trash-2","outline",model.selected_subscription.is_empty() || model.status!="connected")
+                ]}
+            ]}
         ]},
-        {"id":"messages","title":"@mqtt.messages","description":"@mqtt.buffer_hint","controls":[
-            {"kind":"row","children":[field("text","topic_filter","topic_filter",model.topic_filter.as_str()),field("text","keyword","keyword",model.keyword.as_str()),button("pause",if model.paused.is_some(){"resume"}else{"pause"},false),button("clear","clear",false)]},
-            {"kind":"table","id":"list","rowKey":"id","selectable":true,"value":model.selected,
-            "columnDefs":[{"key":"direction","label":"↔"},{"key":"time","label":"@mqtt.time"},{"key":"topic","label":"@mqtt.topic","style":"mono"},{"key":"preview","label":"@mqtt.payload"}],
-            "rows":rows.into_iter().map(row).collect::<Vec<_>>()},
-            {"kind":"row","children":[select("format","format",&model.detail_format,&[("text","@mqtt.text"),("json","JSON"),("hex","Hex")]),button("reuse","reuse",selected.is_none())]},
-            {"kind":"row","children":[
-                {"kind":"keyValue","label":"QoS","value":selected.map(|m|m.qos)},
-                {"kind":"keyValue","label":"@mqtt.retain","value":selected.map(|m|m.retain)},
-                {"kind":"statusBadge","label":selected.map(|m|format!("@mqtt.{}",m.status)).unwrap_or_else(||"—".into())}
-            ]},
-            {"kind":"keyValue","label":"@mqtt.topic","value":selected.map(|m|m.topic.as_str()).unwrap_or("—")},
-            {"kind":"textarea","id":"details","disabled":true,"value":detail.as_str()}
+        {"id":"messages","controls":[
+            {"kind":"split","direction":"horizontal","ratio":0.56,"children":[
+                {"kind":"card","variant":"panel","label":"@mqtt.messages","description":"@mqtt.buffer_hint","children":[
+                    {"kind":"row","children":[
+                        search_field("topic_filter","topic_filter",model.topic_filter.as_str()),
+                        search_field("keyword","keyword",model.keyword.as_str()),
+                        button("pause",if model.paused.is_some(){"resume"}else{"pause"},if model.paused.is_some(){"play"}else{"pause"},"outline",false),
+                        button("clear","clear","trash-2","ghost",false)
+                    ]},
+                    {"kind":"table","id":"list","size":"large","rowKey":"id","selectable":true,"value":model.selected,
+                     "columnDefs":[
+                         {"key":"direction","label":"↔","style":"narrow","width":44,"align":"center"},
+                         {"key":"time","label":"@mqtt.time","style":"mono","width":88},
+                         {"key":"topic","label":"@mqtt.topic","style":"mono"},
+                         {"key":"preview","label":"@mqtt.payload","style":"primary"}
+                     ],
+                     "rows":rows.into_iter().map(row).collect::<Vec<_>>()}
+                ]},
+                {"kind":"card","variant":"inspector","label":"@mqtt.payload","children":[
+                    {"kind":"row","children":[
+                        {"kind":"statusBadge","size":"small","label":selected.map(|m|format!("@mqtt.{}",m.status)).unwrap_or_else(||"—".into())},
+                        {"kind":"keyValue","label":"QoS","value":selected.map(|m|m.qos)},
+                        {"kind":"keyValue","label":"@mqtt.retain","value":selected.map(|m|m.retain)},
+                        {"kind":"spacer"},
+                        select("format","format",&model.detail_format,&[("text","@mqtt.text"),("json","JSON"),("hex","Hex")]),
+                        button("reuse","reuse","copy","outline",selected.is_none())
+                    ]},
+                    {"kind":"keyValue","label":"@mqtt.topic","value":selected.map(|m|m.topic.as_str()).unwrap_or("—")},
+                    {"kind":"codeEditor","id":"details","disabled":true,"lineNumbers":true,"size":"default","language":detail_language,"value":detail.as_str()}
+                ]}
+            ]}
         ]},
-        {"id":"publish","title":"@mqtt.publish","controls":[
-            field("text","topic","topic",model.publish_topic.as_str()),
-            {"kind":"row","children":[qos("qos",model.publish_qos),field("checkbox","retain","retain",model.retain),select("encoding","format",&model.encoding,&[("text","@mqtt.text"),("json","JSON"),("hex","Hex")])]},
-            field("textarea","body","payload",model.body.as_str()),
-            button("send","publish",model.status!="connected")
+        {"id":"publish","controls":[
+            {"kind":"card","variant":"panel","label":"@mqtt.publish","children":[
+                {"kind":"row","children":[
+                    field("text","topic","topic",model.publish_topic.as_str()),
+                    qos("qos",model.publish_qos),
+                    select("encoding","format",&model.encoding,&[("text","@mqtt.text"),("json","JSON"),("hex","Hex")]),
+                    field("switch","retain","retain",model.retain)
+                ]},
+                {"kind":"codeEditor","id":"body","label":"@mqtt.payload","lineNumbers":true,"size":"small","language":publish_language,"value":model.body.as_str()},
+                {"kind":"row","children":[
+                    {"kind":"spacer"},
+                    button("send","publish","send","default",model.status!="connected")
+                ]}
+            ]}
         ]}
     ]});
     schema["sections"]
@@ -147,7 +191,10 @@ fn protect_literal_values(schema: &mut Value) {
             Value::Array(items) => items.iter_mut().for_each(|v| labels(v, prefix)),
             Value::Object(items) => {
                 for (key, value) in items {
-                    if matches!(key.as_str(), "label" | "title" | "description" | "text") {
+                    if matches!(
+                        key.as_str(),
+                        "label" | "title" | "description" | "text" | "placeholder"
+                    ) {
                         if let Some(text) = value.as_str().filter(|s| s.starts_with("@mqtt.")) {
                             *value = Value::String(format!("@{prefix}{}", &text[1..]));
                         }
@@ -185,21 +232,23 @@ mod tests {
             true,
         );
         let view = schema(&model);
-        let publisher = &view["sections"][2]["controls"];
+        let publisher_card = &view["sections"][2]["controls"][0]["children"];
         assert_eq!(
-            publisher[2]["value"], "",
+            publisher_card[1]["value"], "",
             "input echoes must not replace the host draft"
         );
-        let messages = &view["sections"][1]["controls"];
-        assert_eq!(messages[1]["rows"][0]["preview"], "@ui.mqtt.text");
-        assert_eq!(messages[5]["value"], "@ui.mqtt.text");
+        let split_panes = &view["sections"][1]["controls"][0]["children"];
+        let message_list = &split_panes[0]["children"][1];
+        let inspector = &split_panes[1]["children"];
+        assert_eq!(message_list["rows"][0]["preview"], "@ui.mqtt.text");
+        assert_eq!(inspector[2]["value"], "@ui.mqtt.text");
         for dictionary in view["translations"].as_object().unwrap().values() {
             assert!(dictionary.get("ui.mqtt.text").is_none());
             assert!(dictionary.get("_ui.mqtt.text").is_some());
         }
         model.restore_publisher_sources();
         assert_eq!(
-            schema(&model)["sections"][2]["controls"][2]["value"],
+            schema(&model)["sections"][2]["controls"][0]["children"][1]["value"],
             "newer local draft"
         );
     }
