@@ -1,0 +1,59 @@
+{
+  "release": {
+    "version": "0.1.2",
+    "engines": {
+      "oxideterm": ">=2.7.0-beta.3"
+    },
+    "packages": [
+      {
+        "target": "aarch64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-aarch64-apple-darwin.zip",
+        "checksum": "sha256:111aedf8dcb07f921681899706b141e3d505138cd122b6584193870aa1cf27cc",
+        "size": 2238401
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-aarch64-pc-windows-msvc.zip",
+        "checksum": "sha256:de50f8b9fda39b33397f53a5076cb806699091de658e8bcb5c4a1f5e551b6bb6",
+        "size": 1814341
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-aarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:b57122fb6bceb27e8e4d8bf7294e9784fd8d0ff733f8e550c70067042779297f",
+        "size": 2281923
+      },
+      {
+        "target": "loongarch64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-loongarch64-unknown-linux-gnu.zip",
+        "checksum": "sha256:36164ba53efd8351b73e076f92e57473e8133322ad387979fb8917f1ba659b51",
+        "size": 1939015
+      },
+      {
+        "target": "riscv64gc-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-riscv64gc-unknown-linux-gnu.zip",
+        "checksum": "sha256:180c9bdc1ed0e34678857a1a240c7dea2cae52e89c0d9fc6d5dcadfdc53d9745",
+        "size": 1974685
+      },
+      {
+        "target": "x86_64-apple-darwin",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-x86_64-apple-darwin.zip",
+        "checksum": "sha256:b7443986356531a817f369d969154572a3b548c88f6308cd6417df7d457d3d6c",
+        "size": 2434709
+      },
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-x86_64-pc-windows-msvc.zip",
+        "checksum": "sha256:91078d12a80e6cf259545da9a1f954d4997a44938ee272ec725a9da989229c8f",
+        "size": 2003971
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "downloadUrl": "https://github.com/AnalyseDeCircuit/oxideterm-plugins/releases/download/mqtt-v0.1.2/mqtt-0.1.2-x86_64-unknown-linux-gnu.zip",
+        "checksum": "sha256:95ff129549f03b634d734365ca28ea40f8483b223a1f0cca15683dde0539a12b",
+        "size": 2449366
+      }
+    ]
+  },
+  "publishedAt": "2026-12-29T12:03:40Z"
+}
