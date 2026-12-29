@@ -2,7 +2,7 @@
 name = "oxideterm-vnc-helper"
 edition = "2024"
 license = "GPL-3.0-only"
-version = "0.2.12"
+version = "0.2.13"
 
 [dependencies]
 oxideterm-video-decoder = { path = "../../shared/oxideterm-video-decoder" }

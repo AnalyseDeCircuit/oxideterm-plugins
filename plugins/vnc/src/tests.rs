@@ -355,6 +355,7 @@ fn hextile_tiles_decode_pixels_and_reject_out_of_bounds_subrectangles() {
                 width: 2,
                 height,
             },
+            VncDepth::Full,
         );
         match expected {
             Ok(pixels) => assert_eq!(result.unwrap(), pixels, "{case}"),
@@ -401,6 +402,7 @@ fn zrle_tile_encodings_decode_to_explicit_pixels() {
                 height: 1,
             },
             0,
+            VncDepth::Full,
         )
         .unwrap();
         assert_eq!(bytes, expected, "{scenario}");

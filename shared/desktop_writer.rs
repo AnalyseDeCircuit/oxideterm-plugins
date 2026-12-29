@@ -32,11 +32,13 @@ pub(crate) fn pixels(event: &Event) -> usize {
 enum Output {
     Owned(Event),
     Staged(StagedFrame),
+    Statistics(Vec<u8>),
 }
 
 impl Output {
     fn pixels(&self) -> usize {
         match self {
+            Self::Statistics(_) => 0,
             Self::Owned(event) => pixels(event),
             Self::Staged(frame) => frame.byte_len(),
         }
@@ -44,6 +46,7 @@ impl Output {
 
     fn is_base(&self) -> bool {
         match self {
+            Self::Statistics(_) => false,
             Self::Staged(frame) => frame.is_base(),
             Self::Owned(event) => matches!(event, Event::Frame { .. }),
         }
@@ -188,6 +191,30 @@ impl SharedEventWriter {
         &self.0.stager
     }
 
+    // Optional versioned JSON events share the binary writer. Never block a
+    // decoder on telemetry, or reorder samples across session boundaries.
+    #[allow(dead_code)]
+    pub(crate) fn try_statistics(&self, line: Vec<u8>) -> bool {
+        let (lock, wake) = &*self.0.shared;
+        let Ok(mut queue) = lock.try_lock() else {
+            return false;
+        };
+        if queue.closed
+            || queue.failure.is_some()
+            || queue.frames.len() >= MAX_EVENTS
+            || queue
+                .frames
+                .iter()
+                .any(|item| matches!(item, Output::Statistics(_)))
+        {
+            return false;
+        }
+        queue.frames.push_back(Output::Statistics(line));
+        drop(queue);
+        wake.notify_one();
+        true
+    }
+
     pub(crate) fn send_staged(&self, frame: StagedFrame) -> Result<(), String> {
         self.enqueue(Output::Staged(frame))
     }
@@ -294,6 +321,11 @@ fn drain(shared: &Shared, out: &mut impl io::Write, mut transport: SharedFrameWr
         };
         wake.notify_all();
         let result = match event {
+            Output::Statistics(line) => out
+                .write_all(&line)
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .map_err(Into::into),
             Output::Owned(event) => transport.write_owned(out, event),
             Output::Staged(frame) => transport.write_staged(out, frame),
         };

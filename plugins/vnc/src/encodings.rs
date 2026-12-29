@@ -43,6 +43,14 @@ const VNC_LOW_COMPRESSION_LEVEL: u8 = 2;
 const VNC_BALANCED_COMPRESSION_LEVEL: u8 = 6;
 const VNC_HIGH_COMPRESSION_LEVEL: u8 = 9;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum EncodingPolicy {
+    #[default]
+    Normal,
+    Bandwidth,
+    Decode,
+}
+
 /// Keeps server preference hints separate from capabilities that the server
 /// later proves by sending extension-specific messages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +59,8 @@ pub(super) struct VncEncodingPreferences {
     pub(super) compression_level: u8,
     pub(super) depth: super::VncDepth,
     pub(super) extended_clipboard: bool,
+    pub(super) apple: bool,
+    pub(super) policy: EncodingPolicy,
 }
 
 impl VncEncodingPreferences {
@@ -77,6 +87,8 @@ impl VncEncodingPreferences {
             compression_level,
             depth: options.depth,
             extended_clipboard: true,
+            apple: false,
+            policy: EncodingPolicy::Normal,
         }
     }
 
@@ -96,18 +108,52 @@ pub(super) fn advertised_vnc_encodings(
     preferences: VncEncodingPreferences,
     h264_available: bool,
 ) -> Vec<i32> {
-    let mut encodings = Vec::with_capacity(21);
+    let mut encodings = Vec::with_capacity(32);
 
     // CopyRect is lossless and cheaper than transmitting unchanged pixels.
     encodings.push(VNC_ENCODING_COPY_RECT);
-    if h264_available {
+    let compressed = match preferences.policy {
+        EncodingPolicy::Decode => [
+            VNC_ENCODING_HEXTILE,
+            VNC_ENCODING_ZLIB,
+            VNC_ENCODING_TIGHT,
+            VNC_ENCODING_ZRLE,
+        ],
+        EncodingPolicy::Bandwidth if preferences.depth != super::VncDepth::Full => [
+            VNC_ENCODING_ZRLE,
+            VNC_ENCODING_TIGHT,
+            VNC_ENCODING_ZLIB,
+            VNC_ENCODING_HEXTILE,
+        ],
+        EncodingPolicy::Bandwidth => [
+            VNC_ENCODING_TIGHT,
+            VNC_ENCODING_ZRLE,
+            VNC_ENCODING_ZLIB,
+            VNC_ENCODING_HEXTILE,
+        ],
+        EncodingPolicy::Normal if preferences.apple => [
+            VNC_ENCODING_ZRLE,
+            VNC_ENCODING_TIGHT,
+            VNC_ENCODING_ZLIB,
+            VNC_ENCODING_HEXTILE,
+        ],
+        EncodingPolicy::Normal => [
+            VNC_ENCODING_TIGHT,
+            VNC_ENCODING_ZRLE,
+            VNC_ENCODING_HEXTILE,
+            VNC_ENCODING_ZLIB,
+        ],
+    };
+    // 3.889 identifies a compatibility profile, not support for private Apple codecs.
+    let h264 = h264_available && preferences.depth == super::VncDepth::Full;
+    if h264 && !preferences.apple && preferences.policy == EncodingPolicy::Normal {
+        encodings.push(VNC_ENCODING_OPEN_H264);
+    }
+    encodings.extend(compressed);
+    if h264 && (preferences.apple || preferences.policy != EncodingPolicy::Normal) {
         encodings.push(VNC_ENCODING_OPEN_H264);
     }
     encodings.extend([
-        VNC_ENCODING_TIGHT,
-        VNC_ENCODING_ZRLE,
-        VNC_ENCODING_HEXTILE,
-        VNC_ENCODING_ZLIB,
         VNC_ENCODING_ULTRA,
         VNC_ENCODING_CORRE,
         VNC_ENCODING_RRE,
@@ -132,18 +178,12 @@ pub(super) fn advertised_vnc_encodings(
     if preferences.extended_clipboard {
         encodings.push(VNC_ENCODING_EXTENDED_CLIPBOARD);
     }
-    if preferences.depth != super::VncDepth::Full {
-        encodings.retain(|id| {
-            !matches!(
-                *id,
-                VNC_ENCODING_TIGHT
-                    | VNC_ENCODING_ZRLE
-                    | VNC_ENCODING_HEXTILE
-                    | VNC_ENCODING_OPEN_H264
-            )
-        });
+    if preferences.depth == super::VncDepth::Rgb332 {
+        encodings.retain(|id| *id != quality_level_encoding(preferences.image_quality_level));
     }
-    if preferences.wavelet_levels() != 0 {
+    // A ZYWRLE rectangle carries no wavelet level. Only offer it at the
+    // original quality so already pipelined rectangles stay decodable.
+    if preferences.policy == EncodingPolicy::Normal && preferences.wavelet_levels() != 0 {
         let zrle = encodings
             .iter()
             .position(|id| *id == VNC_ENCODING_ZRLE)

@@ -10,13 +10,13 @@ pub(super) fn rfb_format(d: VncDepth) -> [u8; 16] {
         VncDepth::Rgb332 => [8, 8, 0, 1, 0, 7, 0, 7, 0, 3, 5, 2, 0, 0, 0, 0],
     }
 }
-fn bpp(d: VncDepth) -> usize {
+pub(super) fn bpp(d: VncDepth) -> usize {
     usize::from(rfb_format(d)[0]) / 8
 }
 pub(super) fn wire_len(rect: RfbRect, d: VncDepth) -> Result<usize, String> {
     Ok(rect_byte_len(rect)? / 4 * bpp(d))
 }
-fn bgra(s: &[u8], d: VncDepth) -> [u8; 4] {
+pub(super) fn bgra(s: &[u8], d: VncDepth) -> [u8; 4] {
     match d {
         VncDepth::Full => [s[0], s[1], s[2], s[3]],
         VncDepth::Rgb565 => {

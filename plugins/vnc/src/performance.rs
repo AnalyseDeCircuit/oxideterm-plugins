@@ -119,6 +119,7 @@ pub(super) struct VncTightRectangle {
 }
 
 pub(super) struct VncTightState {
+    pub(super) depth: VncDepth,
     jpeg: Option<oxideterm_video_decoder::Stream>,
     compressed: Vec<u8>,
     filtered: Vec<u8>,
@@ -132,6 +133,7 @@ impl Default for VncTightState {
         Self {
             // Tight keeps four independent zlib streams for the entire RFB
             // connection. Rectangle reset bits are the only reset boundary.
+            depth: VncDepth::Full,
             jpeg: None,
             compressed: Vec::new(),
             filtered: Vec::new(),
@@ -167,20 +169,36 @@ pub(super) fn read_tight_rect(
 
     let subencoding = control >> 4;
     match subencoding {
-        VNC_TIGHT_FILL => read_tight_fill(reader, rect),
+        VNC_TIGHT_FILL => read_tight_fill(reader, rect, state.depth),
+        VNC_TIGHT_JPEG if state.depth == VncDepth::Rgb332 => {
+            Err("Invalid 8-bit Tight JPEG.".into())
+        }
         VNC_TIGHT_JPEG => read_tight_jpeg(reader, rect, state),
         0..=7 => read_tight_basic(reader, rect, state, subencoding),
         other => Err(format!("Unsupported VNC Tight subencoding {other}.")),
     }
 }
 
-fn read_tight_fill(reader: &mut impl Read, rect: RfbRect) -> Result<VncTightRectangle, String> {
-    let rgb = read_exact_array::<3, _>(reader)
-        .map_err(|error| format!("VNC Tight fill color read failed: {error}"))?;
+fn read_tight_color(reader: &mut impl Read, depth: VncDepth) -> Result<[u8; 4], String> {
+    if depth == VncDepth::Full {
+        let [r, g, b] = read_exact_array::<3, _>(reader).map_err(|e| e.to_string())?;
+        Ok([b, g, r, 255])
+    } else {
+        let [b, g, r, _] = pixels::read_one(reader, depth)?;
+        Ok([b, g, r, 255])
+    }
+}
+
+fn read_tight_fill(
+    reader: &mut impl Read,
+    rect: RfbRect,
+    depth: VncDepth,
+) -> Result<VncTightRectangle, String> {
+    let color = read_tight_color(reader, depth)?;
     rect_byte_len(rect)?;
     Ok(VncTightRectangle {
         bgra: Vec::new(),
-        fill: Some([rgb[2], rgb[1], rgb[0], u8::MAX]),
+        fill: Some(color),
         used_jpeg: false,
         video: None,
     })
@@ -283,18 +301,25 @@ fn read_tight_basic(
 
     let (palette, filtered_len) = match filter {
         VNC_TIGHT_FILTER_COPY | VNC_TIGHT_FILTER_GRADIENT => {
-            (Vec::new(), tight_rgb_byte_len(rect)?)
+            if filter == VNC_TIGHT_FILTER_GRADIENT && state.depth == VncDepth::Rgb332 {
+                return Err("Invalid 8-bit Tight gradient.".into());
+            }
+            let len = if state.depth == VncDepth::Full {
+                tight_rgb_byte_len(rect)?
+            } else {
+                pixels::wire_len(rect, state.depth)?
+            };
+            (Vec::new(), len)
         }
         VNC_TIGHT_FILTER_PALETTE => {
             let color_count = usize::from(
                 read_u8(reader)
                     .map_err(|error| format!("VNC Tight palette size read failed: {error}"))?,
             ) + 1;
-            let palette_len = color_count
-                .checked_mul(3)
-                .ok_or_else(|| "VNC Tight palette length overflowed.".to_string())?;
-            let palette = read_exact_vec(reader, palette_len)
-                .map_err(|error| format!("VNC Tight palette read failed: {error}"))?;
+            let mut palette = Vec::with_capacity(color_count);
+            for _ in 0..color_count {
+                palette.push(read_tight_color(reader, state.depth)?);
+            }
             let index_len = tight_palette_index_len(rect, color_count)?;
             (palette, index_len)
         }
@@ -324,11 +349,23 @@ fn read_tight_basic(
     }
     let filtered = state.filtered.as_slice();
     let bgra = match filter {
+        VNC_TIGHT_FILTER_COPY if state.depth != VncDepth::Full => {
+            let mut output = Vec::with_capacity(rect_byte_len(rect)?);
+            for wire in filtered.chunks_exact(pixels::bpp(state.depth)) {
+                let [b, g, r, _] = pixels::bgra(wire, state.depth);
+                output.extend_from_slice(&[b, g, r, 255]);
+            }
+            output
+        }
         VNC_TIGHT_FILTER_COPY => tight_copy_to_bgra(rect, filtered)?,
         VNC_TIGHT_FILTER_PALETTE => tight_palette_to_bgra(rect, &palette, filtered)?,
-        VNC_TIGHT_FILTER_GRADIENT => {
-            tight_gradient_to_bgra(rect, filtered, &mut state.previous, &mut state.current)?
-        }
+        VNC_TIGHT_FILTER_GRADIENT => tight_gradient_to_bgra(
+            rect,
+            state.depth,
+            filtered,
+            &mut state.previous,
+            &mut state.current,
+        )?,
         _ => unreachable!("validated Tight filter"),
     };
     Ok(VncTightRectangle {
@@ -454,9 +491,13 @@ fn tight_copy_to_bgra(rect: RfbRect, rgb: &[u8]) -> Result<Vec<u8>, String> {
     Ok(bgra)
 }
 
-fn tight_palette_to_bgra(rect: RfbRect, palette: &[u8], indexes: &[u8]) -> Result<Vec<u8>, String> {
-    let color_count = palette.len() / 3;
-    if palette.is_empty() || !palette.len().is_multiple_of(3) || color_count > 256 {
+fn tight_palette_to_bgra(
+    rect: RfbRect,
+    palette: &[[u8; 4]],
+    indexes: &[u8],
+) -> Result<Vec<u8>, String> {
+    let color_count = palette.len();
+    if palette.is_empty() || color_count > 256 {
         return Err("VNC Tight palette is invalid.".to_string());
     }
     if indexes.len() != tight_palette_index_len(rect, color_count)? {
@@ -477,15 +518,11 @@ fn tight_palette_to_bgra(rect: RfbRect, palette: &[u8], indexes: &[u8]) -> Resul
             } else {
                 usize::from(indexes[y * row_bytes + x])
             };
-            let color_start = color_index
-                .checked_mul(3)
-                .filter(|offset| *offset + 2 < palette.len())
+            let color = palette
+                .get(color_index)
                 .ok_or_else(|| "VNC Tight palette index is out of range.".to_string())?;
             let target = (y * usize::from(rect.width) + x) * 4;
-            bgra[target] = palette[color_start + 2];
-            bgra[target + 1] = palette[color_start + 1];
-            bgra[target + 2] = palette[color_start];
-            bgra[target + 3] = u8::MAX;
+            bgra[target..target + 4].copy_from_slice(color);
         }
     }
     Ok(bgra)
@@ -493,11 +530,16 @@ fn tight_palette_to_bgra(rect: RfbRect, palette: &[u8], indexes: &[u8]) -> Resul
 
 fn tight_gradient_to_bgra(
     rect: RfbRect,
+    depth: VncDepth,
     differences: &[u8],
     previous_row: &mut Vec<[u8; 3]>,
     current_row: &mut Vec<[u8; 3]>,
 ) -> Result<Vec<u8>, String> {
-    if differences.len() != tight_rgb_byte_len(rect)? {
+    // Predict and wrap in the negotiated component widths, before scaling to BGRA.
+    let reduced = depth == VncDepth::Rgb565;
+    let maxima = if reduced { [31u8, 63, 31] } else { [255; 3] };
+    let stride = if reduced { 2 } else { 3 };
+    if differences.len() != rect_byte_len(rect)? / 4 * stride {
         return Err("VNC Tight gradient-filter output length is invalid.".to_string());
     }
     let width = usize::from(rect.width);
@@ -508,7 +550,21 @@ fn tight_gradient_to_bgra(
 
     for y in 0..usize::from(rect.height) {
         for x in 0..width {
-            let source = (y * width + x) * 3;
+            let source = (y * width + x) * stride;
+            let delta = if reduced {
+                let value = u16::from_le_bytes([differences[source], differences[source + 1]]);
+                [
+                    (value >> 11) as u8,
+                    ((value >> 5) & 63) as u8,
+                    (value & 31) as u8,
+                ]
+            } else {
+                [
+                    differences[source],
+                    differences[source + 1],
+                    differences[source + 2],
+                ]
+            };
             for channel in 0..3 {
                 let left = if x == 0 {
                     0
@@ -522,13 +578,18 @@ fn tight_gradient_to_bgra(
                     previous_row[x - 1][channel]
                 };
                 let prediction = (i16::from(left) + i16::from(upper) - i16::from(upper_left))
-                    .clamp(0, 255) as u8;
-                current_row[x][channel] = differences[source + channel].wrapping_add(prediction);
+                    .clamp(0, i16::from(maxima[channel])) as u8;
+                current_row[x][channel] = delta[channel].wrapping_add(prediction) & maxima[channel];
             }
             let target = (y * width + x) * 4;
-            bgra[target] = current_row[x][2];
-            bgra[target + 1] = current_row[x][1];
-            bgra[target + 2] = current_row[x][0];
+            for channel in 0..3 {
+                let value = current_row[x][channel];
+                bgra[target + 2 - channel] = if reduced {
+                    (u16::from(value) * 255 / u16::from(maxima[channel])) as u8
+                } else {
+                    value
+                };
+            }
             bgra[target + 3] = u8::MAX;
         }
         std::mem::swap(previous_row, current_row);
@@ -593,7 +654,153 @@ const VNC_ADAPTIVE_MODERATE_RTT_MS: f64 = 180.0;
 const VNC_ADAPTIVE_SEVERE_RTT_MS: f64 = 350.0;
 const VNC_ADAPTIVE_RECOVER_TO_BASE_RTT_MS: f64 = 100.0;
 const VNC_ADAPTIVE_RECOVER_TO_MODERATE_RTT_MS: f64 = 220.0;
-const VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH: usize = 4;
+pub(super) const VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH: usize = 4;
+
+/// One-second receive windows. FPS counts pixel-bearing RFB updates, not
+/// presentations. Never treat a quiet incremental request as a ping.
+pub(super) struct ReceiveWindow {
+    since: Instant,
+    frames: u32,
+    busy: Duration,
+    waiting: Duration,
+    response: Option<Duration>,
+    responses: u32,
+    request: Option<Instant>,
+    encoding: Option<(i32, bool)>,
+    area: u64,
+    report: bool,
+    idle: bool,
+}
+
+impl ReceiveWindow {
+    pub(super) fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            frames: 0,
+            busy: Duration::ZERO,
+            waiting: Duration::ZERO,
+            response: None,
+            responses: 0,
+            request: None,
+            encoding: None,
+            area: 0,
+            idle: false,
+            report: std::env::var("OXIDETERM_VNC_PERFORMANCE_V1").as_deref() == Ok("1"),
+        }
+    }
+
+    pub(super) fn requested(&mut self) {
+        self.request = Some(Instant::now());
+    }
+
+    pub(super) fn arrived(&mut self, received: Instant, polling: bool) {
+        let Some(sent) = self.request.take().filter(|_| polling) else {
+            return;
+        };
+        if let Some(delta) = received.checked_duration_since(sent)
+            && !delta.is_zero()
+            && delta < Duration::from_secs(1)
+        {
+            self.responses += 1;
+            self.response = Some(self.response.map_or(delta, |best| best.min(delta)));
+        }
+    }
+
+    pub(super) fn decoded(
+        &mut self,
+        dominant: Option<(u64, i32, bool)>,
+        elapsed: Duration,
+        waited: Duration,
+    ) {
+        if let Some((area, encoding, jpeg)) = dominant {
+            self.frames += 1;
+            if area >= self.area {
+                self.area = area;
+                self.encoding = Some((encoding, jpeg));
+            }
+            self.busy += elapsed.saturating_sub(waited);
+            self.waiting += waited;
+        }
+    }
+
+    pub(super) fn remaining(&self) -> Option<Duration> {
+        (!self.idle).then(|| Duration::from_secs(1).saturating_sub(self.since.elapsed()))
+    }
+
+    pub(super) fn resume(&mut self) {
+        if self.idle {
+            self.since = Instant::now();
+            self.request = None;
+            self.idle = false;
+        }
+    }
+
+    pub(super) fn sample(
+        &mut self,
+        network: &network::NetworkReader,
+        writer: &SharedEventWriter,
+        adaptive: &mut VncAdaptiveQuality,
+        continuous: bool,
+    ) -> Option<Vec<u8>> {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.since);
+        if elapsed < Duration::from_secs(1) {
+            return None;
+        }
+        self.since = now;
+        self.area = 0;
+        let seconds = elapsed.as_secs_f64();
+        let rate = (network.take_bytes() as f64 / seconds).round() as u64;
+        let frames = std::mem::take(&mut self.frames);
+        let busy = std::mem::take(&mut self.busy).as_secs_f64() / seconds;
+        let waiting = std::mem::take(&mut self.waiting).as_secs_f64() / seconds;
+        let responses = std::mem::take(&mut self.responses);
+        let response = self
+            .response
+            .take()
+            .filter(|_| frames >= 2 && responses >= 2 && !continuous);
+        let fence = adaptive
+            .last_fence
+            .filter(|(at, _)| now.duration_since(*at) < VNC_ADAPTIVE_PROBE_TIMEOUT);
+        let delay = fence.map(|(_, rtt)| rtt).or(response);
+        let fps = (f64::from(frames) / seconds).round() as u32;
+        let quiet = rate == 0 && frames == 0 && delay.is_none();
+        // Park both workers after the final zero sample. A dropped status
+        // gets another opportunity even when the server remains quiet.
+        self.idle = quiet;
+        if self.report
+            && let Some((encoding, jpeg)) = self.encoding
+        {
+            let line = serde_json::json!({
+                "type":"vncPerformance",
+                "stats":{"encoding":encoding,"jpeg":jpeg,"fps":fps,"bytesPerSecond":rate,
+                    "rttMs":delay.map(|d| d.as_millis().min(u128::from(u32::MAX)) as u32),
+                    "estimated":fence.is_none() && response.is_some(),
+                    "continuous":continuous,"apple":adaptive.base.apple}
+            });
+            if let Ok(bytes) = serde_json::to_vec(&line) {
+                self.idle = writer.try_statistics(bytes) && quiet;
+            }
+        }
+        let pressured = std::mem::take(&mut adaptive.backlogged);
+        if frames == 0 {
+            adaptive.candidate = None;
+            return None;
+        }
+        let slow = delay.is_some_and(|d| d.as_secs_f64() * 1000.0 >= VNC_ADAPTIVE_MODERATE_RTT_MS)
+            && (fence.is_some() || rate >= 32_768);
+        // Throughput is delivered bytes, not an estimate of link capacity.
+        // Require active body waits or latency before trading fidelity for bandwidth.
+        let policy = if busy >= 0.70 && waiting < 0.20 && !slow && rate >= 1_000_000 {
+            EncodingPolicy::Decode
+        } else if pressured || slow || (waiting > 0.45 && fps < 25 && rate >= 32_768) {
+            EncodingPolicy::Bandwidth
+        } else {
+            EncodingPolicy::Normal
+        };
+        adaptive.observe_window(policy, now)
+    }
+}
 
 /// Dynamically adjusts VNC Tight quality/compression via `SetEncodings` using
 /// Fence RTT probes and local event-queue backpressure, bounded by the user's
@@ -607,6 +814,11 @@ pub(super) struct VncAdaptiveQuality {
     next_probe_id: u32,
     in_flight_probe: Option<(u32, Instant)>,
     last_probe_sent: Option<Instant>,
+    last_fence: Option<(Instant, Duration)>,
+    policy: EncodingPolicy,
+    candidate: Option<EncodingPolicy>,
+    last_policy_change: Option<Instant>,
+    backlogged: bool,
     last_tier_change: Option<Instant>,
     ewma_rtt_ms: Option<f64>,
     consecutive_high: u8,
@@ -623,6 +835,11 @@ impl VncAdaptiveQuality {
             next_probe_id: 1,
             in_flight_probe: None,
             last_probe_sent: None,
+            last_fence: None,
+            policy: EncodingPolicy::Normal,
+            candidate: None,
+            last_policy_change: None,
+            backlogged: false,
             last_tier_change: None,
             ewma_rtt_ms: None,
             consecutive_high: 0,
@@ -630,18 +847,44 @@ impl VncAdaptiveQuality {
         }
     }
 
-    pub(super) fn current_preferences(&self) -> VncEncodingPreferences {
-        if self.base.depth != VncDepth::Full {
-            return self.base;
+    fn observe_window(&mut self, policy: EncodingPolicy, now: Instant) -> Option<Vec<u8>> {
+        if policy == self.policy {
+            self.candidate = None;
+            return None;
         }
-        match self.tier {
+        if self.candidate.replace(policy) != Some(policy)
+            || self
+                .last_policy_change
+                .is_some_and(|t| now.duration_since(t) < VNC_ADAPTIVE_UPGRADE_COOLDOWN)
+        {
+            return None;
+        }
+        let previous = self.current_preferences();
+        self.policy = policy;
+        self.last_policy_change = Some(now);
+        self.candidate = None;
+        let next = self.current_preferences();
+        (next != previous).then(|| set_encodings_message(next, self.h264_available))
+    }
+
+    pub(super) fn current_preferences(&self) -> VncEncodingPreferences {
+        let tier = self
+            .tier
+            .max(u8::from(self.policy == EncodingPolicy::Bandwidth));
+        match tier {
+            0 if self.policy == EncodingPolicy::Decode => VncEncodingPreferences {
+                policy: EncodingPolicy::Decode,
+                ..self.base
+            },
             0 => self.base,
             1 => VncEncodingPreferences {
+                policy: EncodingPolicy::Bandwidth,
                 image_quality_level: self.base.image_quality_level.min(4),
                 compression_level: self.base.compression_level.max(7),
                 ..self.base
             },
             _ => VncEncodingPreferences {
+                policy: EncodingPolicy::Bandwidth,
                 image_quality_level: self.base.image_quality_level.min(1),
                 compression_level: 9,
                 ..self.base
@@ -659,26 +902,22 @@ impl VncAdaptiveQuality {
         let mut updated_prefs = None;
         self.observe_event_recursive(event, now, &mut updated_prefs, &mut messages);
 
-        if self.base.depth != VncDepth::Full {
-            return (updated_prefs, messages);
-        }
-
-        // Handle local frame queue backpressure even if the server doesn't support Fence.
-        if queue_depth >= VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH
-            && let Some((prefs, msg)) = self.record_rtt_ms(VNC_ADAPTIVE_SEVERE_RTT_MS, now)
-        {
-            updated_prefs = Some(prefs);
-            messages.push(msg);
-        }
-
-        // Timeout an unanswered Fence probe as severe latency.
+        self.backlogged |= queue_depth >= VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH;
+        // Missing probes are not measurements. Let passive samples take over.
         if let Some((_, sent_at)) = self.in_flight_probe
             && now.saturating_duration_since(sent_at) >= VNC_ADAPTIVE_PROBE_TIMEOUT
         {
+            let previous = self.current_preferences();
             self.in_flight_probe = None;
-            if let Some((prefs, msg)) = self.record_rtt_ms(VNC_ADAPTIVE_SEVERE_RTT_MS, now) {
+            self.last_fence = None;
+            self.ewma_rtt_ms = None;
+            self.tier = 0;
+            self.consecutive_high = 0;
+            self.consecutive_low = 0;
+            let prefs = self.current_preferences();
+            if prefs != previous {
                 updated_prefs = Some(prefs);
-                messages.push(msg);
+                messages.push(set_encodings_message(prefs, self.h264_available));
             }
         }
 
@@ -726,7 +965,9 @@ impl VncAdaptiveQuality {
                         && expected == token
                     {
                         self.in_flight_probe = None;
-                        let rtt_ms = now.saturating_duration_since(sent_at).as_secs_f64() * 1000.0;
+                        let elapsed = now.saturating_duration_since(sent_at);
+                        self.last_fence = Some((now, elapsed));
+                        let rtt_ms = elapsed.as_secs_f64() * 1000.0;
                         if let Some((prefs, msg)) = self.record_rtt_ms(rtt_ms, now) {
                             *updated_prefs = Some(prefs);
                             messages.push(msg);
@@ -858,7 +1099,7 @@ pub(super) struct VncPerformanceState {
 
 impl VncPerformanceState {
     /// Produces ordered client control messages for one fully decoded server
-    /// event. The single I/O owner writes them before reading more server data.
+    /// event. The network pump writes them in the same FIFO as input and polling.
     pub(super) fn observe_server_event(
         &mut self,
         event: &VncServerEvent,

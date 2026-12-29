@@ -9,6 +9,7 @@ const VNC_ZRLE_OUTPUT_GROWTH_BYTES: usize = 64 * 1024;
 
 pub(super) struct VncDecodeState {
     pub(super) depth: VncDepth,
+    pub(super) dominant: Option<(u64, i32, bool)>,
     pub(super) wavelet_levels: u8,
     pub(super) file_transfer_advertised: bool,
     pub(super) audio_data: Vec<u8>,
@@ -215,6 +216,7 @@ impl VncDecodeState {
             // ZRLE uses one zlib stream object for the lifetime of the RFB
             // connection, so keep the inflater in reader state.
             depth: VncDepth::Full,
+            dominant: None,
             wavelet_levels: 0,
             file_transfer_advertised: false,
             audio_data: Vec::new(),
@@ -443,7 +445,7 @@ pub(super) fn read_framebuffer_update(
 pub(super) fn read_framebuffer_update_with<R: Read>(
     reader: &mut R,
     decode_state: &mut VncDecodeState,
-    mut service_input: impl FnMut(&mut R) -> Result<(), String>,
+    mut on_pixels: impl FnMut(&mut R) -> Result<(), String>,
 ) -> Result<VncServerEvent, String> {
     let _padding =
         read_u8(reader).map_err(|error| format!("VNC framebuffer padding read failed: {error}"))?;
@@ -464,10 +466,9 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
     let mut budget = VncFramebufferUpdateBudget::default();
     let mut found_last_rect = false;
 
-    for index in 0..actual_limit {
-        if index != 0 {
-            service_input(reader)?;
-        }
+    decode_state.dominant = None;
+    let mut resized = false;
+    for _ in 0..actual_limit {
         let header = read_exact_array::<12, _>(reader)
             .map_err(|error| format!("VNC framebuffer rect header read failed: {error}"))?;
         let rect = RfbRect {
@@ -479,16 +480,26 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
         let encoding = be_i32(&header[8..12]);
         budget.consume(encoding, rect)?;
         if decode_state.depth != VncDepth::Full
-            && matches!(
-                encoding,
-                VNC_ENCODING_HEXTILE
-                    | VNC_ENCODING_TIGHT
-                    | VNC_ENCODING_ZRLE
-                    | VNC_ENCODING_ZYWRLE
-                    | VNC_ENCODING_OPEN_H264
-            )
+            && matches!(encoding, VNC_ENCODING_ZYWRLE | VNC_ENCODING_OPEN_H264)
         {
             return Err("Unadvertised encoding for reduced VNC color depth.".into());
+        }
+        resized |= matches!(
+            encoding,
+            VNC_ENCODING_DESKTOP_SIZE | VNC_ENCODING_EXTENDED_DESKTOP_SIZE
+        );
+        let pixels = rfb_rect_pixels(rect);
+        let dominant = encoding >= 0
+            && is_vnc_pixel_encoding(encoding)
+            && pixels != 0
+            && decode_state
+                .dominant
+                .is_none_or(|(area, _, _)| pixels > area);
+        if dominant {
+            if decode_state.dominant.is_none() && !resized {
+                on_pixels(reader)?;
+            }
+            decode_state.dominant = Some((pixels, encoding, false));
         }
         match encoding {
             VNC_ENCODING_RAW => {
@@ -560,11 +571,15 @@ pub(super) fn read_framebuffer_update_with<R: Read>(
             VNC_ENCODING_HEXTILE => {
                 events.push(VncServerEvent::RawImage(
                     rect,
-                    read_hextile_rect(reader, rect)?,
+                    read_hextile_rect(reader, rect, decode_state.depth)?,
                 ));
             }
             VNC_ENCODING_TIGHT => {
+                decode_state.tight.depth = decode_state.depth;
                 let tight = read_tight_rect(reader, rect, &mut decode_state.tight)?;
+                if dominant && tight.used_jpeg {
+                    decode_state.dominant = Some((pixels, encoding, true));
+                }
                 events.push(VncServerEvent::ObservedCapability(
                     VncObservedCapability::Tight,
                 ));
@@ -761,7 +776,11 @@ fn read_rre_rect(
     Ok(pixels)
 }
 
-pub(super) fn read_hextile_rect(reader: &mut impl Read, rect: RfbRect) -> Result<Vec<u8>, String> {
+pub(super) fn read_hextile_rect(
+    reader: &mut impl Read,
+    rect: RfbRect,
+    depth: VncDepth,
+) -> Result<Vec<u8>, String> {
     let mut bytes = vec![0; rect_byte_len(rect)?];
     let mut state = HextileState::default();
 
@@ -780,6 +799,7 @@ pub(super) fn read_hextile_rect(reader: &mut impl Read, rect: RfbRect) -> Result
                     height: tile_height,
                 },
                 &mut state,
+                depth,
             )?;
         }
     }
@@ -793,15 +813,24 @@ pub(super) fn read_hextile_tile(
     target_width: u16,
     tile: RfbRect,
     state: &mut HextileState,
+    depth: VncDepth,
 ) -> Result<(), String> {
     let subencoding =
         read_u8(reader).map_err(|error| format!("VNC hextile subencoding read failed: {error}"))?;
     if subencoding & VNC_HEXTILE_RAW != 0 {
         let mut raw = [0; VNC_HEXTILE_TILE_SIZE as usize * VNC_HEXTILE_TILE_SIZE as usize * 4];
         let raw = &mut raw[..rect_byte_len(tile)?];
+        let len = pixels::wire_len(tile, depth)?;
         reader
-            .read_exact(raw)
+            .read_exact(&mut raw[..len])
             .map_err(|error| format!("VNC hextile raw tile read failed: {error}"))?;
+        if depth != VncDepth::Full {
+            let stride = pixels::bpp(depth);
+            for index in (0..len / stride).rev() {
+                let color = pixels::bgra(&raw[index * stride..], depth);
+                raw[index * 4..][..4].copy_from_slice(&color);
+            }
+        }
         copy_hextile_tile(target, target_width, tile, raw)?;
         state.background = None;
         state.foreground = None;
@@ -809,7 +838,7 @@ pub(super) fn read_hextile_tile(
     }
 
     if subencoding & VNC_HEXTILE_BACKGROUND_SPECIFIED != 0 {
-        state.background = Some(read_hextile_pixel(reader)?);
+        state.background = Some(pixels::read_one(reader, depth)?);
     }
     let Some(background) = state.background else {
         return Err("VNC hextile background color is missing.".to_string());
@@ -817,7 +846,7 @@ pub(super) fn read_hextile_tile(
     fill_hextile_area(target, target_width, tile, background)?;
 
     if subencoding & VNC_HEXTILE_FOREGROUND_SPECIFIED != 0 {
-        state.foreground = Some(read_hextile_pixel(reader)?);
+        state.foreground = Some(pixels::read_one(reader, depth)?);
     }
     let subrect_count = if subencoding & VNC_HEXTILE_ANY_SUBRECTS != 0 {
         read_u8(reader)
@@ -833,7 +862,7 @@ pub(super) fn read_hextile_tile(
 
     for _ in 0..subrect_count {
         let color = if colored_subrects {
-            read_hextile_pixel(reader)?
+            pixels::read_one(reader, depth)?
         } else {
             state
                 .foreground
@@ -854,11 +883,6 @@ pub(super) fn read_hextile_tile(
     }
 
     Ok(())
-}
-
-pub(super) fn read_hextile_pixel(reader: &mut impl Read) -> Result<[u8; 4], String> {
-    read_exact_array::<4, _>(reader)
-        .map_err(|error| format!("VNC hextile color read failed: {error}"))
 }
 
 pub(super) fn hextile_subrect(tile: RfbRect, position: u8, size: u8) -> Result<RfbRect, String> {
@@ -946,7 +970,7 @@ pub(super) fn read_zrle_rect(
         &compressed,
         zrle_uncompressed_limit(rect)?,
     )?;
-    let result = decode_trle_rect(&decompressed, rect, levels);
+    let result = decode_trle_rect(&decompressed, rect, levels, decode_state.depth);
     decode_state.zrle_output = decompressed;
     result
 }
@@ -1041,7 +1065,12 @@ pub(super) fn zrle_uncompressed_limit(rect: RfbRect) -> Result<usize, String> {
         .ok_or_else(|| "VNC ZRLE expanded byte count overflowed.".to_string())
 }
 
-pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect, levels: u8) -> Result<Vec<u8>, String> {
+pub(super) fn decode_trle_rect(
+    data: &[u8],
+    rect: RfbRect,
+    levels: u8,
+    depth: VncDepth,
+) -> Result<Vec<u8>, String> {
     let mut reader = io::Cursor::new(data);
     let mut bytes = vec![0; rect_byte_len(rect)?];
 
@@ -1059,7 +1088,7 @@ pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect, levels: u8) -> Result
                 width: tile_width,
                 height: tile_height,
             };
-            decode_trle_tile(&mut reader, &mut bytes, rect.width, tile)?;
+            decode_trle_tile(&mut reader, depth, &mut bytes, rect.width, tile)?;
             if wavelet {
                 zywrle::synthesize(&mut bytes, rect.width, tile, levels);
             }
@@ -1075,6 +1104,7 @@ pub(super) fn decode_trle_rect(data: &[u8], rect: RfbRect, levels: u8) -> Result
 
 pub(super) fn decode_trle_tile(
     reader: &mut impl Read,
+    depth: VncDepth,
     target: &mut [u8],
     target_width: u16,
     tile: RfbRect,
@@ -1084,39 +1114,51 @@ pub(super) fn decode_trle_tile(
     // ZRLE wraps the TRLE tile grammar, but unlike TRLE it never allows palette
     // reuse between tiles.
     match subencoding {
-        VNC_TRLE_RAW => decode_trle_raw_tile(reader, target, target_width, tile),
+        VNC_TRLE_RAW => decode_trle_raw_tile(reader, depth, target, target_width, tile),
         VNC_TRLE_SOLID => {
-            let color = read_zrle_cpixel(reader)?;
+            let color = read_zrle_cpixel(reader, depth)?;
             fill_hextile_area(target, target_width, tile, color)
         }
-        2..=16 => decode_trle_packed_palette(reader, target, target_width, tile, subencoding),
+        2..=16 => {
+            decode_trle_packed_palette(reader, depth, target, target_width, tile, subencoding)
+        }
         17..=126 => Err(format!("Unsupported VNC ZRLE tile type {subencoding}.")),
         127 | 129 => Err("VNC ZRLE palette reuse is not valid for ZRLE.".to_string()),
-        VNC_TRLE_PLAIN_RLE => decode_trle_plain_rle(reader, target, target_width, tile),
-        130..=255 => decode_trle_palette_rle(reader, target, target_width, tile, subencoding - 128),
+        VNC_TRLE_PLAIN_RLE => decode_trle_plain_rle(reader, depth, target, target_width, tile),
+        130..=255 => {
+            decode_trle_palette_rle(reader, depth, target, target_width, tile, subencoding - 128)
+        }
     }
 }
 
 pub(super) fn decode_trle_raw_tile(
     reader: &mut impl Read,
+    depth: VncDepth,
     target: &mut [u8],
     target_width: u16,
     tile: RfbRect,
 ) -> Result<(), String> {
     for index in 0..tile_pixel_count(tile) {
-        write_trle_tile_pixel(target, target_width, tile, index, read_zrle_cpixel(reader)?)?;
+        write_trle_tile_pixel(
+            target,
+            target_width,
+            tile,
+            index,
+            read_zrle_cpixel(reader, depth)?,
+        )?;
     }
     Ok(())
 }
 
 pub(super) fn decode_trle_packed_palette(
     reader: &mut impl Read,
+    depth: VncDepth,
     target: &mut [u8],
     target_width: u16,
     tile: RfbRect,
     palette_size: u8,
 ) -> Result<(), String> {
-    let palette = read_zrle_palette(reader, palette_size)?;
+    let palette = read_zrle_palette(reader, depth, palette_size)?;
     let bits_per_index = match palette_size {
         2 => 1,
         3..=4 => 2,
@@ -1151,6 +1193,7 @@ pub(super) fn decode_trle_packed_palette(
 
 pub(super) fn decode_trle_plain_rle(
     reader: &mut impl Read,
+    depth: VncDepth,
     target: &mut [u8],
     target_width: u16,
     tile: RfbRect,
@@ -1158,7 +1201,7 @@ pub(super) fn decode_trle_plain_rle(
     let mut written = 0usize;
     let total = tile_pixel_count(tile);
     while written < total {
-        let color = read_zrle_cpixel(reader)?;
+        let color = read_zrle_cpixel(reader, depth)?;
         let run_length = read_zrle_run_length(reader)?;
         write_trle_run(target, target_width, tile, written, run_length, color)?;
         written += run_length;
@@ -1168,12 +1211,13 @@ pub(super) fn decode_trle_plain_rle(
 
 pub(super) fn decode_trle_palette_rle(
     reader: &mut impl Read,
+    depth: VncDepth,
     target: &mut [u8],
     target_width: u16,
     tile: RfbRect,
     palette_size: u8,
 ) -> Result<(), String> {
-    let palette = read_zrle_palette(reader, palette_size)?;
+    let palette = read_zrle_palette(reader, depth, palette_size)?;
     let mut written = 0usize;
     let total = tile_pixel_count(tile);
     while written < total {
@@ -1196,16 +1240,20 @@ pub(super) fn decode_trle_palette_rle(
 
 pub(super) fn read_zrle_palette(
     reader: &mut impl Read,
+    depth: VncDepth,
     palette_size: u8,
 ) -> Result<Vec<[u8; 4]>, String> {
     let mut palette = Vec::with_capacity(usize::from(palette_size));
     for _ in 0..palette_size {
-        palette.push(read_zrle_cpixel(reader)?);
+        palette.push(read_zrle_cpixel(reader, depth)?);
     }
     Ok(palette)
 }
 
-pub(super) fn read_zrle_cpixel(reader: &mut impl Read) -> Result<[u8; 4], String> {
+pub(super) fn read_zrle_cpixel(reader: &mut impl Read, depth: VncDepth) -> Result<[u8; 4], String> {
+    if depth != VncDepth::Full {
+        return pixels::read_one(reader, depth);
+    }
     let pixel = read_exact_array::<3, _>(reader)
         .map_err(|error| format!("VNC ZRLE compact pixel read failed: {error}"))?;
     // With our negotiated 32-bit little-endian true-color format, CPIXEL omits

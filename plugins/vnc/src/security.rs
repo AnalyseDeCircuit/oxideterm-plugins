@@ -65,6 +65,7 @@ impl SessionCallback for VncSaslCredentials {
 
 pub(super) struct VncSecurityPreflight {
     pub(super) protocol_version: VncProtocolVersion,
+    pub(super) apple: bool,
     pub(super) security: VncSecuritySelection,
     pub(super) offered_security_methods: Vec<String>,
     pub(super) peer_certificate_fingerprint: Option<String>,
@@ -332,7 +333,7 @@ fn negotiate_vnc_security_attempt(
     allow_vencrypt: bool,
     can_retry_without_vencrypt: bool,
 ) -> VncResult<VncSecurityAttempt> {
-    let protocol_version = negotiate_protocol_version(&mut stream)?;
+    let (protocol_version, apple) = negotiate_protocol_version(&mut stream)?;
     let (security, offered_security_methods, password_challenge, mut transport, tight_active) =
         if protocol_version == VncProtocolVersion::Rfb003003 {
             let (security, offered, challenge, transport) =
@@ -393,6 +394,7 @@ fn negotiate_vnc_security_attempt(
     transport.set_phase_timeout(None);
     Ok(VncSecurityAttempt::Ready(VncSecurityPreflight {
         protocol_version,
+        apple,
         security,
         offered_security_methods,
         peer_certificate_fingerprint,
@@ -538,14 +540,16 @@ fn connect_vnc_tcp(
     )))
 }
 
-fn negotiate_protocol_version(stream: &mut CancellableTcpStream) -> VncResult<VncProtocolVersion> {
+fn negotiate_protocol_version(
+    stream: &mut CancellableTcpStream,
+) -> VncResult<(VncProtocolVersion, bool)> {
     let server_version = read_exact_array::<12, _>(stream)
         .map_err(|error| map_io_error("VNC protocol banner read failed", error))?;
     let protocol_version = select_protocol_version(server_version)?;
     stream
         .write_all(protocol_version.banner())
         .map_err(|error| map_io_error("VNC protocol banner write failed", error))?;
-    Ok(protocol_version)
+    Ok((protocol_version, &server_version == b"RFB 003.889\n"))
 }
 
 fn select_protocol_version(server_version: [u8; 12]) -> VncResult<VncProtocolVersion> {

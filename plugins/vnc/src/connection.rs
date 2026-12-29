@@ -7,7 +7,7 @@ use super::*;
 
 pub(super) const VNC_IO_COMMAND_CAPACITY: usize = 128;
 const VNC_ACTIVE_BODY_READ_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const VNC_IO_MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const VNC_IO_MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
 const VNC_IO_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_VNC_DESKTOP_NAME_BYTES: usize = 1024 * 1024;
 
@@ -17,6 +17,7 @@ impl VncSessionSharedState {
             width: AtomicU16::new(width),
             height: AtomicU16::new(height),
             force_next_base_frame: AtomicBool::new(false),
+            shutdown_updates: Mutex::new(VncPerformanceState::default()),
             qemu_extended_key_events: AtomicU8::new(VNC_CAPABILITY_UNKNOWN),
             extended_mouse_buttons: AtomicU8::new(VNC_CAPABILITY_UNKNOWN),
             remote_lock_keys: AtomicU8::new(0),
@@ -82,9 +83,10 @@ impl VncConnection {
         write_pixel_format(&mut transport, depth)?;
         let extended_clipboard_enabled = !config.disable_extended_clipboard
             && (config.session_options.clipboard.text || config.session_options.clipboard.images);
-        let encoding_preferences =
+        let mut encoding_preferences =
             VncEncodingPreferences::from_options(config.session_options.vnc.clone())
                 .with_extended_clipboard(extended_clipboard_enabled);
+        encoding_preferences.apple = preflight.apple;
         let h264 = match VncH264State::from_env() {
             Ok(h264) => h264,
             Err(error) => {
@@ -95,8 +97,8 @@ impl VncConnection {
         write_encodings(&mut transport, encoding_preferences, h264.is_some())?;
         diagnostics.log("encodings advertised from negotiated VNC preferences");
         transport.set_phase_timeout(None);
-        // Idle waiting uses OS poll() + VncIoWaker; keep a bounded blocking
-        // read timeout only so mid-message stalls still notice cancellation.
+        // Keep a finite timeout for transports that fall back to blocking I/O.
+        // The pump uses nonblocking reads and a separate message deadline.
         transport
             .set_read_poll_interval(VNC_ACTIVE_BODY_READ_POLL_INTERVAL)
             .map_err(|error| {
@@ -514,7 +516,7 @@ pub(super) fn known_capability(supported: bool) -> NegotiatedCapabilityStatus {
 }
 
 fn run_vnc_io_owner(
-    mut transport: Box<dyn VncTransport>,
+    transport: Box<dyn VncTransport>,
     io_rx: Receiver<VncIoCommand>,
     io_waker: Arc<VncIoWaker>,
     writer: SharedVncWriter,
@@ -549,8 +551,29 @@ fn run_vnc_io_owner(
             return;
         }
     };
-    // Decoder contexts are owned by the one task that reads RFB messages and
-    // are dropped before the transport owner exits.
+    let mut transport = match network::NetworkReader::start(
+        transport,
+        io_rx,
+        io_waker,
+        canceled.clone(),
+        active_generation.clone(),
+        generation,
+        session_state.clone(),
+    ) {
+        Ok(network) => network,
+        Err(error) => {
+            publish_vnc_disconnect(
+                &event_writer,
+                diagnostics,
+                &canceled,
+                generation,
+                &active_generation,
+                format!("VNC network worker startup failed: {error}"),
+            );
+            return;
+        }
+    };
+    let mut window = ReceiveWindow::new();
     let h264_available = h264.is_some();
     let mut decode_state = VncDecodeState::new(h264);
     decode_state.depth = preferences.depth;
@@ -560,74 +583,31 @@ fn run_vnc_io_owner(
     let mut counters = VncReaderDiagnosticsCounters::default();
     let mut sent_initial_frame = false;
 
-    loop {
-        // Clear pending wake notifications before draining queued commands and
-        // checking cancellation so any subsequent send or cancel wakes poll().
-        io_waker.drain();
-
-        // Drain final protocol writes before observing cancellation so audio
-        // disable and the following shutdown command preserve channel order.
-        match drain_vnc_io_commands(&mut transport, &io_rx) {
-            Ok(true) => {
-                if let Some(message) = performance_state.disable_continuous_updates_message(
-                    framebuffer.width as u16,
-                    framebuffer.height as u16,
-                ) {
-                    let _ = transport.write_all(&message);
-                }
-                transport.shutdown_transport();
-                break;
-            }
-            Ok(false) => {}
-            Err(error) => {
-                publish_vnc_disconnect(
-                    &event_writer,
-                    diagnostics,
-                    &canceled,
-                    generation,
-                    &active_generation,
-                    error,
-                );
-                break;
-            }
-        }
-        if canceled.load(Ordering::Acquire)
-            || active_generation.load(Ordering::Acquire) != generation
+    while !transport.stopped()
+        && !canceled.load(Ordering::Acquire)
+        && active_generation.load(Ordering::Acquire) == generation
+    {
+        if let Some(message) = window.sample(
+            &transport,
+            &event_writer,
+            &mut adaptive_quality,
+            performance_state.continuous_updates_active(),
+        ) && let Err(error) = write_vnc_owned_message_blocking(&writer, message)
         {
-            if let Some(message) = performance_state.disable_continuous_updates_message(
-                framebuffer.width as u16,
-                framebuffer.height as u16,
-            ) {
-                let _ = transport.write_all(&message);
-            }
-            transport.shutdown_transport();
+            publish_vnc_disconnect(
+                &event_writer,
+                diagnostics,
+                &canceled,
+                generation,
+                &active_generation,
+                error,
+            );
             break;
         }
-
-        transport.set_phase_timeout(None);
-        // Probe non-blocking first so bytes already decrypted inside
-        // native_tls::TlsStream are read immediately before blocking in poll().
-        let message_type = match read_u8_nonblocking(&mut *transport) {
-            Ok(message_type) => message_type,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
-                if let Err(wait_error) = transport.wait_readable_or_wake(&io_waker) {
-                    publish_vnc_disconnect(
-                        &event_writer,
-                        diagnostics,
-                        &canceled,
-                        generation,
-                        &active_generation,
-                        format!("VNC server message wait failed: {wait_error}"),
-                    );
-                    break;
-                }
-                continue;
-            }
+        let message_type = match transport.next_type(window.remaining()) {
+            Ok(Some(kind)) => kind,
+            Ok(None) => continue,
+            Err(_) if transport.stopped() => break,
             Err(error) => {
                 publish_vnc_disconnect(
                     &event_writer,
@@ -640,7 +620,8 @@ fn run_vnc_io_owner(
                 break;
             }
         };
-        transport.set_phase_timeout(Some(VNC_IO_MESSAGE_TIMEOUT));
+        window.resume();
+        let arrival = transport.received;
         let is_vendor_file_message = match vendor_files.lock() {
             Ok(files) => files.accepts_server_message(message_type),
             Err(_) => {
@@ -674,10 +655,9 @@ fn run_vnc_io_owner(
                     break;
                 }
             };
-            transport.set_phase_timeout(None);
             let mut write_failed = None;
             for message in file_actions.messages {
-                if let Err(error) = transport.write_all(&message) {
+                if let Err(error) = write_vnc_owned_message_blocking(&writer, message) {
                     write_failed = Some(format!("VNC file transfer control write failed: {error}"));
                     break;
                 }
@@ -724,11 +704,31 @@ fn run_vnc_io_owner(
             }
             continue;
         }
+        let mut pipelined = false;
+        let queue_depth = if message_type == 0 {
+            event_writer.pending_frame_depth()
+        } else {
+            0
+        };
         let decoded = if message_type == 0 {
-            read_framebuffer_update_with(&mut transport, &mut decode_state, |stream| {
-                if canceled.load(Ordering::Acquire) || drain_vnc_io_commands(stream, &io_rx)? {
-                    canceled.store(true, Ordering::Release);
-                    return Err("VNC owner stopped".into());
+            let polling = !performance_state.continuous_updates_active();
+            let recovering = session_state.force_next_base_frame.load(Ordering::Acquire);
+            read_framebuffer_update_with(&mut transport, &mut decode_state, |_| {
+                window.arrived(arrival, polling && !recovering);
+                // One successor per response, never a burst of coalescible requests.
+                if polling
+                    && sent_initial_frame
+                    && !recovering
+                    && !session_state.force_next_base_frame.load(Ordering::Acquire)
+                    && queue_depth < VNC_ADAPTIVE_BACKPRESSURE_QUEUE_DEPTH
+                {
+                    let (width, height) = session_state.size();
+                    write_vnc_owned_message_blocking(
+                        &writer,
+                        framebuffer_update_request_message(true, width, height),
+                    )?;
+                    window.requested();
+                    pipelined = true;
                 }
                 Ok(())
             })
@@ -737,6 +737,7 @@ fn run_vnc_io_owner(
         };
         let event = match decoded {
             Ok(event) => event,
+            Err(_) if transport.stopped() => break,
             Err(error) => {
                 publish_vnc_disconnect(
                     &event_writer,
@@ -749,7 +750,13 @@ fn run_vnc_io_owner(
                 break;
             }
         };
-        transport.set_phase_timeout(None);
+        if message_type == 0 {
+            window.decoded(
+                decode_state.dominant,
+                transport.elapsed(),
+                transport.waited(),
+            );
+        }
 
         if matches!(event, VncServerEvent::QemuAudio(_)) {
             if let Err(error) = handle_qemu_audio_event(&event, &audio, &writer) {
@@ -814,7 +821,7 @@ fn run_vnc_io_owner(
             };
             let mut clipboard_write_failed = None;
             for message in outcome.messages {
-                if let Err(error) = transport.write_all(&message) {
+                if let Err(error) = write_vnc_owned_message_blocking(&writer, message) {
                     clipboard_write_failed =
                         Some(format!("VNC clipboard control write failed: {error}"));
                     break;
@@ -985,23 +992,30 @@ fn run_vnc_io_owner(
             framebuffer.width as u16,
             framebuffer.height as u16,
         ) {
-            if let Err(error) = transport.write_all(&message) {
+            if let Err(error) = write_vnc_owned_message_blocking(&writer, message) {
                 performance_control_error =
                     Some(format!("VNC extension control write failed: {error}"));
                 break;
             }
         }
         if performance_control_error.is_none() {
-            let (updated_prefs, adaptive_messages) = adaptive_quality.observe_server_event(
-                &event,
-                std::time::Instant::now(),
-                event_writer.pending_frame_depth(),
-            );
-            if let Some(prefs) = updated_prefs {
-                decode_state.wavelet_levels = prefs.wavelet_levels();
+            if message_type == 150 {
+                *session_state
+                    .shutdown_updates
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = performance_state;
             }
+            let (_, adaptive_messages) = adaptive_quality.observe_server_event(
+                &event,
+                if message_type == 248 {
+                    arrival
+                } else {
+                    std::time::Instant::now()
+                },
+                queue_depth,
+            );
             for message in adaptive_messages {
-                if let Err(error) = transport.write_all(&message) {
+                if let Err(error) = write_vnc_owned_message_blocking(&writer, message) {
                     performance_control_error =
                         Some(format!("VNC adaptive quality write failed: {error}"));
                     break;
@@ -1018,32 +1032,6 @@ fn run_vnc_io_owner(
                 error,
             );
             break;
-        }
-        // Flush extension responses before requesting the next framebuffer so
-        // SetDesktopSize and audio control messages preserve wire ordering.
-        match drain_vnc_io_commands(&mut transport, &io_rx) {
-            Ok(true) => {
-                if let Some(message) = performance_state.disable_continuous_updates_message(
-                    framebuffer.width as u16,
-                    framebuffer.height as u16,
-                ) {
-                    let _ = transport.write_all(&message);
-                }
-                transport.shutdown_transport();
-                break;
-            }
-            Ok(false) => {}
-            Err(error) => {
-                publish_vnc_disconnect(
-                    &event_writer,
-                    diagnostics,
-                    &canceled,
-                    generation,
-                    &active_generation,
-                    error,
-                );
-                break;
-            }
         }
         counters.server_messages = counters.server_messages.saturating_add(1);
         counters.helper_side_events = counters
@@ -1141,7 +1129,7 @@ fn run_vnc_io_owner(
                     framebuffer.width as u16,
                     framebuffer.height as u16,
                 )
-                && let Err(error) = transport.write_all(&message)
+                && let Err(error) = write_vnc_owned_message_blocking(&writer, message)
             {
                 publish_vnc_disconnect(
                     &event_writer,
@@ -1155,13 +1143,16 @@ fn run_vnc_io_owner(
             }
         }
 
-        if matches!(message_type, 0 | 150) && !performance_state.continuous_updates_active() {
+        if matches!(message_type, 0 | 150)
+            && !performance_state.continuous_updates_active()
+            && (!pipelined || old_size != (framebuffer.width, framebuffer.height))
+        {
             let request = framebuffer_update_request_message(
                 true,
                 framebuffer.width as u16,
                 framebuffer.height as u16,
             );
-            if let Err(error) = transport.write_all(&request) {
+            if let Err(error) = write_vnc_owned_message_blocking(&writer, request) {
                 publish_vnc_disconnect(
                     &event_writer,
                     diagnostics,
@@ -1172,9 +1163,10 @@ fn run_vnc_io_owner(
                 );
                 break;
             }
+            window.requested();
         }
     }
-    transport.shutdown_transport();
+    drop(transport);
     if let Ok(mut audio) = audio.lock() {
         audio.stop_local();
     }
@@ -1212,28 +1204,22 @@ pub(super) fn flush_pending_vnc_lock_key_sync(
     Ok(())
 }
 
-fn read_u8_nonblocking(transport: &mut dyn VncTransport) -> io::Result<u8> {
-    struct BlockingRestoreGuard<'a>(&'a mut dyn VncTransport);
-
-    impl Drop for BlockingRestoreGuard<'_> {
-        fn drop(&mut self) {
-            let _ = self.0.set_nonblocking(false);
-        }
-    }
-
-    transport.set_nonblocking(true)?;
-    let guard = BlockingRestoreGuard(transport);
-    let mut byte = [0u8; 1];
-    guard.0.read_exact(&mut byte)?;
-    Ok(byte[0])
-}
-
-fn drain_vnc_io_commands(
+pub(super) fn drain_vnc_io_commands(
     transport: &mut Box<dyn VncTransport>,
     io_rx: &Receiver<VncIoCommand>,
 ) -> Result<bool, String> {
+    // Keep reads nonblocking across an entire burst. Switch modes only when
+    // there is actually a command, so a short socket write can finish safely.
+    let mut writing = false;
     loop {
-        match io_rx.try_recv() {
+        let command = io_rx.try_recv();
+        if command.is_ok() && !writing {
+            transport
+                .set_nonblocking(false)
+                .map_err(|e| e.to_string())?;
+            writing = true;
+        }
+        match command {
             Ok(VncIoCommand::Motion(pending)) => {
                 let motion = pending
                     .lock()
@@ -1252,7 +1238,12 @@ fn drain_vnc_io_commands(
             Ok(VncIoCommand::Shutdown) => {
                 return Ok(true);
             }
-            Err(TryRecvError::Empty) => return Ok(false),
+            Err(TryRecvError::Empty) => {
+                if writing {
+                    transport.set_nonblocking(true).map_err(|e| e.to_string())?;
+                }
+                return Ok(false);
+            }
             Err(TryRecvError::Disconnected) => {
                 transport.shutdown_transport();
                 return Err("VNC command channel closed.".to_string());

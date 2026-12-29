@@ -1139,6 +1139,7 @@ struct VncSessionSharedState {
     width: AtomicU16,
     height: AtomicU16,
     force_next_base_frame: AtomicBool,
+    shutdown_updates: Mutex<VncPerformanceState>,
     qemu_extended_key_events: AtomicU8,
     extended_mouse_buttons: AtomicU8,
     remote_lock_keys: AtomicU8,
@@ -1629,6 +1630,7 @@ mod event_writer;
 mod h264;
 mod input;
 mod input_ext;
+mod network;
 mod performance;
 mod protocol;
 mod security;
