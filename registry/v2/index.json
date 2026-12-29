@@ -802,7 +802,7 @@
     {
       "id": "com.oxideterm.acp.claude-code",
       "listedAt": "2026-10-05T15:46:16.000Z",
-      "latestReleaseAt": "2026-12-06T13:16:04Z",
+      "latestReleaseAt": "2026-12-29T13:19:51Z",
       "name": "Claude Code",
       "description": "Connect the local Claude Code CLI to OxideTerm through ACP, with streaming output and resumable sessions.",
       "author": "OxideTerm",
@@ -812,15 +812,15 @@
       "tags": [
         "acp"
       ],
-      "updatedAt": "2026-12-06T13:16:04Z",
-      "version": "0.1.1",
+      "updatedAt": "2026-12-29T13:19:51Z",
+      "version": "0.1.2",
       "engines": {
         "oxideterm": ">2.2.1"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.claude-code/5ca99c10457e3362285f81616f38f259ef3e450e0e558a1c1f4589c503c156f4.json",
-        "checksum": "sha256:5ca99c10457e3362285f81616f38f259ef3e450e0e558a1c1f4589c503c156f4",
-        "size": 8138
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.acp.claude-code/09de2a0b294dd27dfb146a31744620e2a3d6401f85a0002db9c5ebe754e33d6d.json",
+        "checksum": "sha256:09de2a0b294dd27dfb146a31744620e2a3d6401f85a0002db9c5ebe754e33d6d",
+        "size": 11184
       }
     },
     {
