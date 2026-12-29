@@ -1,0 +1,224 @@
+{
+  "id": "com.oxideterm.mysql",
+  "name": "MySQL / MariaDB",
+  "version": "0.1.0",
+  "description": "Browse MySQL and MariaDB databases, inspect tables and run SQL over direct or SSH-tunneled connections.",
+  "author": "AnalyseDeCircuit",
+  "license": "MIT",
+  "tags": [
+    "remote-connections"
+  ],
+  "runtime": {
+    "kind": "process",
+    "entry": "bin/oxideterm-mysql"
+  },
+  "permissions": {
+    "capabilities": [
+      "ui.write",
+      "credentials.raw.read",
+      "network.ssh.stream",
+      "sessions.read",
+      "connections.control"
+    ]
+  },
+  "engines": {
+    "oxideterm": ">=2.7.0-beta.3"
+  },
+  "contributes": {
+    "connections": [
+      {
+        "id": "mysql",
+        "title": "MySQL / MariaDB",
+        "icon": "database",
+        "badge": "MYSQL",
+        "category": "database",
+        "supportsReconnect": true,
+        "keepAliveInSidebar": true,
+        "form": {
+          "componentVersion": 1,
+          "kind": "form",
+          "translations": {
+            "en": {
+              "db.server": "Server",
+              "db.ssh_tunnel": "SSH tunnel",
+              "db.direct": "Direct (no SSH)",
+              "db.ssh_unavailable": "Could not connect to the SSH server. Check the saved SSH connection and retry.",
+              "db.auth": "Authentication",
+              "db.advanced": "Advanced",
+              "db.host": "Host",
+              "db.port": "Port",
+              "db.database": "Database",
+              "db.optional": "Optional",
+              "db.username": "Username",
+              "db.password": "Password",
+              "db.tls_mode": "TLS mode",
+              "db.connect_timeout": "Connect timeout (s)",
+              "db.read_only": "Read-only session",
+              "db.ca_pem": "Custom CA certificate (PEM)",
+              "db.off": "Disabled",
+              "db.prefer": "Prefer TLS (allow plaintext)",
+              "db.require": "Require TLS (no verification)",
+              "db.full": "Verify CA and hostname"
+            },
+            "zh-CN": {
+              "db.server": "服务器",
+              "db.ssh_tunnel": "SSH 隧道",
+              "db.direct": "直连（不使用 SSH）",
+              "db.ssh_unavailable": "无法连接 SSH 服务器。请检查已保存的 SSH 连接后重试。",
+              "db.auth": "身份认证",
+              "db.advanced": "高级设置",
+              "db.host": "主机",
+              "db.port": "端口",
+              "db.database": "数据库",
+              "db.optional": "可选",
+              "db.username": "用户名",
+              "db.password": "密码",
+              "db.tls_mode": "TLS 模式",
+              "db.connect_timeout": "连接超时（秒）",
+              "db.read_only": "只读会话",
+              "db.ca_pem": "自定义 CA 证书（PEM）",
+              "db.off": "禁用",
+              "db.prefer": "优先使用 TLS（允许明文）",
+              "db.require": "强制使用 TLS（不验证证书）",
+              "db.full": "验证 CA 和主机名"
+            }
+          },
+          "controls": [
+            {
+              "kind": "card",
+              "variant": "panel",
+              "label": "@db.server",
+              "children": [
+                {
+                  "kind": "columns",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "id": "host",
+                      "label": "@db.host",
+                      "value": "localhost"
+                    },
+                    {
+                      "kind": "number",
+                      "id": "port",
+                      "label": "@db.port",
+                      "value": 3306,
+                      "min": 1,
+                      "max": 65535
+                    }
+                  ]
+                },
+                {
+                  "kind": "columns",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "id": "database",
+                      "label": "@db.database",
+                      "placeholder": "@db.optional"
+                    },
+                    {
+                      "kind": "select",
+                      "id": "tls_mode",
+                      "label": "@db.tls_mode",
+                      "value": "preferred",
+                      "options": [
+                        {
+                          "value": "false",
+                          "label": "@db.off"
+                        },
+                        {
+                          "value": "preferred",
+                          "label": "@db.prefer"
+                        },
+                        {
+                          "value": "skip-verify",
+                          "label": "@db.require"
+                        },
+                        {
+                          "value": "true",
+                          "label": "@db.full"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "kind": "select",
+                  "id": "ssh_connection_id",
+                  "label": "@db.ssh_tunnel",
+                  "optionsSource": "sshConnections",
+                  "value": "",
+                  "options": [
+                    {
+                      "value": "",
+                      "label": "@db.direct"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "card",
+              "variant": "panel",
+              "label": "@db.auth",
+              "children": [
+                {
+                  "kind": "columns",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "id": "username",
+                      "label": "@db.username",
+                      "value": "root"
+                    },
+                    {
+                      "kind": "password",
+                      "id": "password",
+                      "label": "@db.password",
+                      "placeholder": "@db.optional"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "collapsible",
+              "id": "advanced",
+              "label": "@db.advanced",
+              "expanded": false,
+              "children": [
+                {
+                  "kind": "columns",
+                  "children": [
+                    {
+                      "kind": "number",
+                      "id": "connect_timeout",
+                      "label": "@db.connect_timeout",
+                      "value": 10,
+                      "min": 1,
+                      "max": 300
+                    },
+                    {
+                      "kind": "switch",
+                      "id": "read_only",
+                      "label": "@db.read_only",
+                      "value": false
+                    }
+                  ]
+                },
+                {
+                  "kind": "codeEditor",
+                  "id": "ca_pem",
+                  "label": "@db.ca_pem",
+                  "size": "compact",
+                  "placeholder": "-----BEGIN CERTIFICATE-----"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

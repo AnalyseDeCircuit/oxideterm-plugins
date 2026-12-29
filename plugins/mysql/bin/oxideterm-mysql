@@ -1,0 +1,5 @@
+#!/bin/sh
+# Source checkout only. Release ZIPs contain the target's native Go binary here.
+set -eu
+cd "$(dirname "$0")/.."
+exec go run -mod=readonly ./cmd/oxideterm-mysql

@@ -1,0 +1,63 @@
+name: Build MySQL / MariaDB plugin
+
+on:
+  push:
+    tags: ['mysql-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: plugins/mysql/go.mod
+          cache-dependency-path: plugins/mysql/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - if: startsWith(github.ref, 'refs/tags/mysql-v')
+        run: node scripts/release-plugin.mjs prepare plugins/mysql
+      - working-directory: plugins/mysql
+        run: |
+          node scripts/check.mjs
+          go test -mod=readonly ./...
+      - name: Cross-compile and package native executables
+        working-directory: plugins/mysql
+        run: |
+          while read -r os arch target; do
+            binary="$RUNNER_TEMP/oxideterm-mysql-$target"
+            GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "$binary" ./cmd/oxideterm-mysql
+            node scripts/package.mjs "$target" "$binary"
+          done <<'TARGETS'
+          darwin arm64 aarch64-apple-darwin
+          darwin amd64 x86_64-apple-darwin
+          linux arm64 aarch64-unknown-linux-gnu
+          linux amd64 x86_64-unknown-linux-gnu
+          windows arm64 aarch64-pc-windows-msvc
+          windows amd64 x86_64-pc-windows-msvc
+          TARGETS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mysql-native
+          path: plugins/mysql/dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/mysql-v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-plugin.yml
+    with:
+      plugin: mysql
+      artifacts: mysql-native
+      targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu,aarch64-pc-windows-msvc,x86_64-pc-windows-msvc
