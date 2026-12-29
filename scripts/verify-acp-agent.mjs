@@ -75,11 +75,12 @@ try {
     assert.equal(session.configOptions[0].currentValue, 'fixture-model');
     assert.equal(session.configOptions[0].options[0].name, 'Fixture Model');
   }
-  const prompt = text => request('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text }] });
+  const prompt = (text, sessionId = session.sessionId) => request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+  const streamedText = () => notifications.filter(value => value.params?.update?.sessionUpdate === 'agent_message_chunk')
+    .map(value => value.params.update.content.text).join('');
   stage = 'streamed prompt';
   assert.equal((await prompt('hello')).stopReason, 'end_turn');
-  assert.equal(notifications.filter(value => value.params?.update?.sessionUpdate === 'agent_message_chunk')
-    .map(value => value.params.update.content.text).join(''), 'fixture output');
+  assert.equal(streamedText(), 'fixture output');
   notifications.length = 0;
   stage = 'cancellation';
   const held = prompt('hold');
@@ -91,6 +92,18 @@ try {
   send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: session.sessionId } });
   assert.equal((await held).stopReason, 'cancelled');
   await request('session/close', { sessionId: session.sessionId });
+  if (plugin === 'claude-code-acp') {
+    stage = 'Claude prompt after MCP configuration';
+    const mcpSession = await request('session/new', {
+      cwd: temporary,
+      mcpServers: [{ type: 'http', name: 'fixture', url: 'http://127.0.0.1:43127/mcp', headers: [] }],
+    });
+    notifications.length = 0;
+    const text = 'Say OK\n--model "not an option"';
+    assert.equal((await prompt(text, mcpSession.sessionId)).stopReason, 'end_turn');
+    assert.equal(streamedText(), text);
+    await request('session/close', { sessionId: mcpSession.sessionId });
+  }
   child.stdin.end();
   const [code] = await exited;
   assert.equal(code, 0);

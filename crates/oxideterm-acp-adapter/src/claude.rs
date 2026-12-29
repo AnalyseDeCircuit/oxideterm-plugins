@@ -47,7 +47,8 @@ pub(super) async fn stream_claude_code_provider(
         command.args(["--model", selected_model.as_str()]);
     }
     command.args(&config.extra_args);
-    command.arg(prompt);
+    // Claude's variadic --mcp-config consumes positional text until options end.
+    command.arg("--").arg(prompt);
     command.kill_on_drop(true);
     command.stdin(ProcessStdio::null());
     command.stderr(ProcessStdio::piped());

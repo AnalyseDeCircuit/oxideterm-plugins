@@ -43,14 +43,28 @@ fn main() {
         }
     } else {
         assert!(args.iter().any(|arg| arg == "--output-format"));
+        let [options @ .., separator, prompt] = args.as_slice() else {
+            panic!("Missing Claude prompt");
+        };
+        assert!(
+            separator == "--",
+            "Claude options must end before the prompt"
+        );
+        let text = if prompt == "hold" {
+            "waiting"
+        } else if let Some(index) = options.iter().position(|arg| arg == "--mcp-config") {
+            assert!(std::path::Path::new(&options[index + 1]).is_file());
+            prompt.as_str()
+        } else {
+            "fixture output"
+        };
         emit(
             json!({"type":"system","subtype":"init","model":"fixture-model","session_id":"fixture-session"}),
         );
-        let hold = args.last().is_some_and(|arg| arg == "hold");
         emit(
-            json!({"type":"stream_event","session_id":"fixture-session","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":if hold {"waiting"} else {"fixture output"}}}}),
+            json!({"type":"stream_event","session_id":"fixture-session","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":text}}}),
         );
-        if hold {
+        if prompt == "hold" {
             std::thread::sleep(std::time::Duration::from_secs(60));
         }
     }
