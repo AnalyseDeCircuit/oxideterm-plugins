@@ -1,0 +1,7 @@
+{
+  "engines": {
+    "oxideterm": ">2.2.0, <2.7.0"
+  },
+  "reason": "SQLite preview is built into OxideTerm >=2.7.0 via the native SQLite workbench",
+  "recordedAt": "2026-12-31T12:46:00.000Z"
+}

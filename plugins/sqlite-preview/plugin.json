@@ -24,6 +24,6 @@
     ]
   },
   "engines": {
-    "oxideterm": ">2.2.0"
+    "oxideterm": ">2.2.0, <2.7.0"
   }
 }

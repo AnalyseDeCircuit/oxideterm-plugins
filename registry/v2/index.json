@@ -599,12 +599,12 @@
       "updatedAt": "2026-12-06T06:49:13Z",
       "version": "0.1.1",
       "engines": {
-        "oxideterm": ">2.2.0"
+        "oxideterm": ">2.2.0, <2.7.0"
       },
       "history": {
-        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.sqlite/82943960ef50e2551835a164f5b9781320ddb5b847f2c1b681a44577aa402b81.json",
-        "checksum": "sha256:82943960ef50e2551835a164f5b9781320ddb5b847f2c1b681a44577aa402b81",
-        "size": 7956
+        "downloadUrl": "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v2/plugins/com.oxideterm.preview.sqlite/1bb72d4362ff77e68e9a63a43d00119a0d58d01651ac255c72dd093ad1f44de7.json",
+        "checksum": "sha256:1bb72d4362ff77e68e9a63a43d00119a0d58d01651ac255c72dd093ad1f44de7",
+        "size": 8548
       }
     },
     {
