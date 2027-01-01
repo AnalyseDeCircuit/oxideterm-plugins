@@ -8,7 +8,6 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const test = require("node:test");
-const zlib = require("node:zlib");
 
 const {
   assertSafeConvId,
@@ -22,7 +21,7 @@ const {
   recordMapping,
   sanitizeErrorMessage,
 } = require("../lib/config");
-const { parseLoopbackAddress } = require("../lib/antigravity");
+const { callConversationService, parseLoopbackAddress } = require("../lib/antigravity");
 const { buildRemotePythonCommand, buildSshArgs, runProcessWithOutput, runRemotePython } = require("../lib/ssh");
 const { TarBuilder, safeExtractTar, safeExtractTarGzFile, writeTarGzFile } = require("../lib/tar");
 const {
@@ -115,7 +114,11 @@ test("tar validates checksums, rejects truncation, duplicate paths, traversal, a
     const fullGz = fs.readFileSync(gzFile);
     fs.writeFileSync(badGzFile, fullGz.subarray(0, Math.floor(fullGz.length / 2)));
     await assert.rejects(() => safeExtractTarGzFile(badGzFile, path.join(tmp, "s_bad")));
-    void zlib;
+    // A real async open failure must reject and clean up, not escape as a stream error.
+    const conflict = path.join(tmp, "conflict");
+    fs.mkdirSync(path.join(conflict, "meta.json"), { recursive: true });
+    await assert.rejects(safeExtractTarGzFile(gzFile, conflict), { code: /EISDIR|EPERM|EACCES/ });
+    assert.equal(fs.existsSync(conflict), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -194,6 +197,17 @@ test("scope options never override unchecked artifacts or bump size limit; works
       });
       assert.equal(filtered.files.length, 1);
       assert.ok(filtered.files[0].arcname.endsWith("ok.md"));
+      const paths = ["report.md", "report.md", "report_1.md"].map((name, i) => {
+        const dir = path.join(allowedDir, String(i));
+        fs.mkdirSync(dir);
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, String(i));
+        return file;
+      });
+      const docs = collectArtifactsAndDocs(UUID_A, paths, {
+        includeArtifacts: false, includeUploads: false, includeWorkspaceDocs: true, allowedWorkspaceRoots: allowedDir,
+      });
+      assert.deepEqual(docs.files.map((f) => path.basename(f.arcname)), ["report.md", "report_1.md", "report_1_1.md"]);
 
       // Handover bundle MUST NOT attach raw transcript.jsonl unless explicitly enabled.
       const b1 = buildConversationBundle({ id: UUID_A, title: "Demo" }, {
@@ -205,6 +219,13 @@ test("scope options never override unchecked artifacts or bump size limit; works
       });
       assert.equal(b1.manifest.include_raw_transcript, false);
       assert.ok(!b1.manifest.file_list.some((f) => f.arc.includes("transcript")));
+      const actual = safeExtractTar(b1.gzBuf, path.join(tmp, "bundle"), { gzip: true });
+      assert.equal(b1.totalBytes, actual.totalBytes);
+      assert.equal(b1.manifest.file_count, actual.saved.length);
+      assert.ok(b1.manifest.folder_name.startsWith(UUID_A));
+      fs.writeFileSync(tp, JSON.stringify({ ...rows[0], content: "x".repeat(1100000) }));
+      assert.throws(() => buildConversationBundle({ id: UUID_A, title: "Demo" }, { maxFileMb: 1, maxTotalMb: 5 }),
+        /conversation_history.md/);
     } finally {
       os.homedir = origHom;
     }
@@ -229,6 +250,10 @@ test("host-bound registry v2 isolates same-title conversations on different host
     assert.ok(findMappingByRemote(reg, makeTargetKey(hostA), UUID_B));
     assert.equal(findMappingByRemote(reg, makeTargetKey(hostB), UUID_B), null);
     assert.equal(findMappingByRemote(reg, makeTargetKey(hostB), UUID_A), null);
+    const rebound = recordMapping({ winId: UUID_A, remoteId: UUID_A, host: hostA, registryPath: rp });
+    assert.equal(rebound.last_pulled_remote_step, undefined);
+    assert.equal(findMappingByRemote(loadRegistry(rp), makeTargetKey(hostA), UUID_B), null);
+    assert.notEqual(makeTargetKey({ user: "Alice", host: "server" }), makeTargetKey({ user: "alice", host: "server" }));
 
     // Legacy v1 registry must be isolated into legacy_mappings (never auto-merged across hosts)
     const legacyPath = path.join(tmp, "legacy.json");
@@ -251,7 +276,7 @@ test("SSH validation preserves aliases/ProxyJump, blocks option injection and St
     fs.writeFileSync(cfg, [
       "Host *",
       "  ServerAliveInterval 60",
-      "Host bastion-dev",
+      "Host bastion-dev secondary *.wild !skip # comment",
       "  HostName 10.0.0.5",
       "  User alice",
       "  Port 2222",
@@ -262,7 +287,9 @@ test("SSH validation preserves aliases/ProxyJump, blocks option injection and St
       "  Port 2222",
     ].join("\n"), "utf8");
     const list = parseSshConfigHosts(cfg);
-    assert.equal(list.length, 2);
+    assert.deepEqual(list.map((h) => h.alias), ["bastion-dev", "secondary", "direct-dev"]);
+    assert.equal(buildSshArgs(list[1]).at(-1), "secondary");
+    assert.equal(list[1].hasProxyJump, true);
     const args = buildSshArgs(list[0], { strictHostKey: "yes" });
     assert.ok(args.includes("StrictHostKeyChecking=yes"));
     assert.equal(args[args.length - 2], "--");
@@ -302,6 +329,8 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     const pkgDir = path.join(tmp, "pkg");
     fs.mkdirSync(path.join(pkgDir, "brain"), { recursive: true });
     fs.writeFileSync(path.join(pkgDir, "brain", "n.md"), "new-note", "utf8");
+    fs.mkdirSync(path.join(pkgDir, "workspace_docs"));
+    fs.writeFileSync(path.join(pkgDir, "workspace_docs", "doc.md"), "new-doc");
     const srcLive = path.join(tmp, "src.db");
     createValidConvDb(srcLive, UUID_A);
     const sdb = new DatabaseSync(srcLive);
@@ -358,10 +387,13 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     assert.ok(fs.existsSync(staged.reapply_py));
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8"), 'title:"ORIGINAL"\n');
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "orig-note");
+    assert.equal(fs.readFileSync(path.join(staged.docs_dir, "doc.md"), "utf8"), "new-doc");
+    assert.equal(fs.existsSync(path.join(agyRoot, "synced_from_remote")), false);
 
     fs.unlinkSync(daemon);
     // A malformed proto forces a real failure after the summary upsert.
-    fs.writeFileSync(proto, Buffer.from([7]));
+    const truncated = Buffer.from([0x0a, 0x03, 0x0a]);
+    fs.writeFileSync(proto, truncated);
     await assert.rejects(
       () => importNativeConversationPackage(pkgDir, {
         agyRoot,
@@ -377,8 +409,9 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     assert.equal(rbChk.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_A).title, "ORIGINAL");
     rbChk.close();
 
-    assert.deepEqual(fs.readFileSync(proto), Buffer.from([7]));
-    fs.writeFileSync(proto, previous);
+    assert.deepEqual(fs.readFileSync(proto), truncated);
+    const oldRow = mkBytes(1, Buffer.concat([mkBytes(1, UUID_A), mkBytes(2, mkBytes(1, "old"))]));
+    fs.writeFileSync(proto, Buffer.concat([previous, oldRow]));
     // 5. Clean commit succeeds and updates title/project/proto
     const ok = await importNativeConversationPackage(pkgDir, {
       agyRoot,
@@ -391,6 +424,14 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     assert.ok(fs.readFileSync(proto).includes(previous));
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8").includes('title:"[迁入] Title"'), true);
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "new-note");
+    const published = path.join(ok.docs_dir, "doc.md");
+    assert.equal(fs.readFileSync(published, "utf8"), "new-doc");
+    const unrelated = mkBytes(1, Buffer.concat([mkBytes(1, UUID_B), mkBytes(2, mkBytes(1, "later"))]));
+    const updated = fs.readFileSync(proto);
+    fs.writeFileSync(proto, Buffer.concat([unrelated, updated.subarray(previous.length)]));
+    await recoverJournal(ok.journal_path, { agyRoot });
+    assert.deepEqual(fs.readFileSync(proto), Buffer.concat([unrelated, oldRow]));
+    assert.equal(fs.existsSync(published), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -648,7 +689,19 @@ test("P4 commitPendingHandover refuses mismatched host, conversation, or tampere
   );
 });
 
-test("P5 runProcessWithOutput waits for slow writer flush and rejects last-chunk write error", async () => {
+test("a partial HTTP response settles the handover instead of leaving it pending", { timeout: 3000 }, async (t) => {
+  const server = require("node:http").createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "Content-Length": "100", Connection: "close" });
+    res.end("{");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  await assert.rejects(callConversationService("127.0.0.1:" + server.address().port, "fixture", "ListConversations", {}),
+    /响应中断/);
+});
+
+test("P5 runProcessWithOutput waits for slow writer flush and rejects last-chunk write error", async (t) => {
   const { Writable } = require("node:stream");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agy_p5_"));
   try {
@@ -699,6 +752,12 @@ test("P5 runProcessWithOutput waits for slow writer flush and rejects last-chunk
       /写入临时输出文件失败/,
     );
     assert.equal(fs.existsSync(outFile), false);
+    const upload = path.join(tmp, "input");
+    fs.writeFileSync(upload, Buffer.alloc(2 * 1024 * 1024));
+    const reader = t.mock.method(fs, "createReadStream");
+    const early = await runProcessWithOutput(process.execPath, ["-e", "process.exit(1)"], { stdinFile: upload });
+    assert.equal(early.code, 1);
+    assert.equal(reader.mock.calls[0].result.closed, true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -768,6 +827,56 @@ test("native stream sends a frozen manifest and binary payload through a constan
     assert.equal(manifest.total_bytes, received.totalBytes);
     assert.equal(verifyConversationDb(path.join(back, "conversation.db"), UUID_A).stepCount, 1);
     assert.equal(fs.readFileSync(path.join(back, "annotation.pbtxt"), "utf8"), 'title:"本机"');
+    const rootOnHost = path.join(remoteHome, ".gemini", "antigravity");
+    const docs = path.join(rootOnHost, "imported_sessions", UUID_A, "workspace_docs");
+    fs.mkdirSync(docs, { recursive: true });
+    fs.writeFileSync(path.join(docs, "draft.md"), "old");
+    const retry = new TarBuilder();
+    for (const name of extracted.saved) retry.addFile(path.join(dest, name), name);
+    retry.addBuffer("workspace_docs/draft.md", Buffer.from("new"));
+    const daemon = path.join(rootOnHost, "daemon", "hub_test.json");
+    fs.mkdirSync(path.dirname(daemon));
+    fs.writeFileSync(daemon, JSON.stringify({ pid: process.pid }));
+    const staged = JSON.parse(invoke(remoteScripts.REMOTE_IMPORT_NATIVE_PY, {
+      expected_id: UUID_A, allow_overwrite: true,
+    }, retry.toGzipBuffer()));
+    assert.equal(staged.staged_only, true);
+    assert.equal(fs.readFileSync(path.join(docs, "draft.md"), "utf8"), "old");
+    fs.unlinkSync(daemon);
+    execFileSync(python, ["-I", "-X", "utf8", staged.apply_script], { env });
+    assert.equal(fs.readFileSync(path.join(docs, "draft.md"), "utf8"), "new");
+    const opts = { remote_id: UUID_A, dry_run: true, max_files: 2, include_artifacts: false, include_uploads: false };
+    assert.throws(() => invoke(remoteScripts.REMOTE_PULL_PY, opts), (e) => e.status === 1);
+    const preview = JSON.parse(invoke(remoteScripts.REMOTE_PULL_PY, { ...opts, max_files: 3 }));
+    const handover = invoke(remoteScripts.REMOTE_PULL_PY, { ...opts, max_files: 3, dry_run: false });
+    const unpacked = safeExtractTar(handover, path.join(tmp, "preview"), { gzip: true });
+    assert.equal(preview.file_count, unpacked.saved.length);
+    assert.equal(preview.total_bytes, unpacked.totalBytes);
+    const logs = path.join(rootOnHost, "brain", UUID_A, ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    const transcript = path.join(logs, "transcript.jsonl");
+    const calls = ["report.md", "report.md", "report_1.md"].map((name, i) => {
+      const file = path.join(remoteHome, String(i), name);
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, String(i));
+      return { name: "write_file", args: { Path: file } };
+    });
+    fs.writeFileSync(transcript, JSON.stringify({
+      source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: calls,
+    }));
+    if (process.platform !== "win32") {
+      // Linux SSH hosts use POSIX absolute paths for authorized workspace roots.
+      for (const script of [remoteScripts.REMOTE_PULL_PY, remoteScripts.REMOTE_PULL_NATIVE_PY]) {
+        const info = JSON.parse(invoke(script, {
+          ...opts, include_workspace_docs: true, allowed_workspace_roots: remoteHome, max_files: 20,
+        }));
+        assert.deepEqual(info.docs.map((d) => path.basename(d.arc)), ["report.md", "report_1.md", "report_1_1.md"]);
+      }
+    }
+    fs.writeFileSync(transcript, " ".repeat(1048577));
+    assert.throws(() => invoke(remoteScripts.REMOTE_PULL_PY, {
+      ...opts, max_files: 10, max_file_mb: 1, include_raw_transcript: true,
+    }), (e) => e.status === 1);
   } finally {
     os.homedir = home;
     if (pack) fs.rmSync(pack.tmpDir, { recursive: true, force: true });

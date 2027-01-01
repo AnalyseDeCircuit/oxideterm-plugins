@@ -83,19 +83,21 @@ function buildProgressControls(state, actionMatch) {
           label: state.progressLabel || "正在处理中",
           value: pct,
         },
-        {
-          kind: "row",
-          gap: "compact",
-          children: [
-            {
-              kind: "button",
-              id: "btn_cancel_op",
-              label: "取消传输",
-              variant: "destructive",
-              size: "default",
-            },
-          ],
-        },
+        ...(state.busyAction === "commit_handover" ? [] : [
+          {
+            kind: "row",
+            gap: "compact",
+            children: [
+              {
+                kind: "button",
+                id: "btn_cancel_op",
+                label: "取消传输",
+                variant: "destructive",
+                size: "default",
+              },
+            ],
+          },
+        ]),
       ],
     },
   ];
@@ -751,7 +753,7 @@ function buildHistorySection(state) {
         gap: "compact",
         children: [
           { kind: "button", id: "btn_open_synced", label: "打开同步文档目录", variant: "outline", size: "default" },
-          { kind: "button", id: "btn_delete_mapping", label: "移除选中绑定", variant: "destructive", size: "default", disabled: !selected },
+          { kind: "button", id: "btn_delete_mapping", label: "移除选中绑定", variant: "destructive", size: "default", disabled: state.busy || !selected },
         ],
       },
       ...(legacyCount > 0

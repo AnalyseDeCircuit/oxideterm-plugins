@@ -87,6 +87,8 @@ Rendered natively via OxideTerm's GPUI engine with zero third-party npm dependen
 
 ## Development & Packaging
 
+Tests require Python 3.9+ with `sqlite3`. Both packaging commands use the build host’s tools, regardless of the target: install `python` on Windows or `zip` on macOS and Linux.
+
 ```bash
 npm run check
 npm test

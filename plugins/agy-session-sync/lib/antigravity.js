@@ -74,6 +74,12 @@ function callConversationService(addr, csrfToken, method, payload, timeoutMs = 1
         timeout: timeoutMs,
       },
       (res) => {
+        const incomplete = () => reject(new Error("ConversationService 响应中断，请检查会话状态。"));
+        res.once("error", incomplete);
+        res.once("aborted", incomplete);
+        res.once("close", () => {
+          if (!res.complete) incomplete();
+        });
         // Never follow redirects carrying CSRF token.
         if (res.statusCode >= 300 && res.statusCode < 400) {
           res.resume();
@@ -82,6 +88,7 @@ function callConversationService(addr, csrfToken, method, payload, timeoutMs = 1
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
+          if (!res.complete) return incomplete();
           if (res.statusCode < 200 || res.statusCode >= 300) {
             return reject(new Error(`ConversationService HTTP ${res.statusCode}`));
           }

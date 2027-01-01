@@ -521,14 +521,17 @@ async function importNativeConversationPackage(extractDir, opts = {}) {
     fs.copyFileSync(annSrc, stagedAnnPath);
   }
 
-  // Copy brain files into stageDir (never touching target brain yet).
-  const srcBrainDir = path.join(extractDir, "brain");
-  const stagedBrainDir = path.join(stageDir, "brain");
-  const brainRelFiles = walkRelativeFiles(srcBrainDir);
-  for (const rel of brainRelFiles) {
-    const d = path.join(stagedBrainDir, rel);
-    fs.mkdirSync(path.dirname(d), { recursive: true });
-    fs.copyFileSync(path.join(srcBrainDir, rel), d);
+  // Only the shared writer may publish staged files to their final paths.
+  let brainCount = 0;
+  for (const folder of ["brain", "workspace_docs"]) {
+    const source = path.join(extractDir, folder);
+    const files = walkRelativeFiles(source);
+    if (folder === "brain") brainCount = files.length;
+    for (const rel of files) {
+      const dest = path.join(stageDir, folder, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(source, rel), dest);
+    }
   }
 
   // Determine whether project_id should remap to outside-of-project (read-only check on target summaries).
@@ -603,8 +606,8 @@ async function importNativeConversationPackage(extractDir, opts = {}) {
     step_count: verified.stepCount,
     remapped_project: remappedProject,
     target_existed: targetExists,
-    brain_files_staged: brainRelFiles.length,
-    brain_files_copied: result.committed ? brainRelFiles.length : 0,
+    brain_files_staged: brainCount,
+    brain_files_copied: result.committed ? brainCount : 0,
     stage_dir: stageDir,
     reapply_cmd: helper.cmdPath,
     reapply_py: helper.pyPath,

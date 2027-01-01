@@ -243,6 +243,8 @@ def _pb_read_varint(buf, i):
     while i < n:
         b = buf[i]
         i += 1
+        if shift > 63 or (shift == 63 and b > 1):
+            raise ValueError("invalid protobuf varint")
         val |= (b & 0x7F) << shift
         if not (b & 0x80):
             return val, i
@@ -270,24 +272,22 @@ def _pb_parse(buf):
         start = i
         tag, i = _pb_read_varint(buf, i)
         fn, wt = tag >> 3, tag & 7
+        if fn == 0 or fn > 0x1fffffff:
+            raise ValueError("invalid protobuf field number")
         if wt == 0:
             val, i = _pb_read_varint(buf, i)
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 1:
-            val = buf[i:i+8]
-            i += 8
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 2:
-            ln, i = _pb_read_varint(buf, i)
-            val = buf[i:i+ln]
-            i += ln
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 5:
-            val = buf[i:i+4]
-            i += 4
-            fields.append((fn, wt, val, buf[start:i]))
+        elif wt in (1, 2, 5):
+            if wt == 2:
+                size, i = _pb_read_varint(buf, i)
+            else:
+                size = 8 if wt == 1 else 4
+            if size > n - i:
+                raise ValueError("truncated protobuf field")
+            val = buf[i:i+size]
+            i += size
         else:
             raise ValueError(f"unsupported wire type {wt}")
+        fields.append((fn, wt, val, buf[start:i]))
     return fields
 
 
@@ -295,43 +295,50 @@ def _pb_enc_bytes(fn, data):
     return _pb_enc_varint((fn << 3) | 2) + _pb_enc_varint(len(data)) + data
 
 
-def _pb_build(fields):
-    out = bytearray()
-    for fn, wt, val, raw in fields:
-        if raw is not None:
-            out.extend(raw)
-        elif wt == 2:
-            out.extend(_pb_enc_bytes(fn, val))
-        elif wt == 0:
-            out.extend(_pb_enc_varint((fn << 3) | 0) + _pb_enc_varint(val))
-    return bytes(out)
+def split_proto(data, cid):
+    other, matched = [], []
+    for fn, wt, val, raw in _pb_parse(data):
+        is_target = fn == 1 and wt == 2 and any(
+            key == 1 and wire == 2 and value.lower() == cid.encode("ascii")
+            for key, wire, value, _ in _pb_parse(val)
+        )
+        (matched if is_target else other).append(raw)
+    return b"".join(other), b"".join(matched)
 
 
 def _merge_proto_cache(proto_path, cid, raw_summary):
-    if not raw_summary:
-        return False
-    cur = _pb_parse(open(proto_path, "rb").read()) if os.path.isfile(proto_path) and os.path.getsize(proto_path) > 0 else []
-    kept = []
-    for fn, wt, val, raw in cur:
-        if fn == 1 and wt == 2:
-            try:
-                sub = _pb_parse(val)
-                if any(sf == 1 and sw == 2 and sv.decode("utf-8", "replace").lower() == cid for sf, sw, sv, _ in sub):
-                    continue
-            except Exception:
-                pass
-        kept.append((fn, wt, val, raw))
-    ent = _pb_enc_bytes(1, cid.encode("utf-8")) + _pb_enc_bytes(2, raw_summary)
-    kept.append((1, 2, ent, None))
+    current = Path(proto_path).read_bytes() if os.path.isfile(proto_path) else b""
+    other, _ = split_proto(current, cid)
+    entry = _pb_enc_bytes(1, cid.encode("utf-8")) + _pb_enc_bytes(2, raw_summary)
+    write_proto(proto_path, other + _pb_enc_bytes(1, entry))
+
+
+def restore_proto(dst, cid, backup):
+    # A failed parse may have left the original cache unchanged. Never
+    # rewrite unrelated entries, including ones added since a crash.
+    current = dst.read_bytes() if dst.exists() else b""
+    original = backup.read_bytes() if backup else b""
+    if current == original and dst.exists() == bool(backup):
+        return
+    other, _ = split_proto(current, cid)
+    _, previous = split_proto(original, cid)
+    if not other and not previous and not backup:
+        if dst.exists():
+            dst.unlink()
+            fsync_dir(dst)
+    else:
+        write_proto(dst, other + previous)
+
+
+def write_proto(proto_path, data):
     os.makedirs(os.path.dirname(proto_path), exist_ok=True)
     tmp = f"{proto_path}.agy_tmp_{os.getpid()}"
     with open(tmp, "wb") as f:
-        f.write(_pb_build(kept))
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, proto_path)
     fsync_dir(proto_path)
-    return True
 
 
 class Busy(RuntimeError):
@@ -377,17 +384,29 @@ def target_paths(root, cid):
     return root / "conversations" / (cid + ".db"), root / "conversation_summaries.db"
 
 
-def staged_files(stage, root, cid):
+def workspace_dir(root, cid, scope):
+    if scope == "remote":
+        return root / "imported_sessions" / cid / "workspace_docs"
+    if not re.fullmatch(r"[0-9a-f]{16}", scope):
+        raise RuntimeError("工作区文档目标无效")
+    return root / "synced_from_remote" / f"{scope}_{cid}" / "generated_docs"
+
+
+def staged_files(stage, root, cid, workspace):
     ann = stage / "annotation.pbtxt"
     if ann.is_file():
         yield ann, root / "annotations" / (cid + ".pbtxt")
-    brain = stage / "brain"
-    for src in sorted(brain.rglob("*")):
-        if src.is_file():
-            yield src, root / "brain" / cid / src.relative_to(brain)
+    for name, target in (("brain", root / "brain" / cid), ("workspace_docs", workspace)):
+        folder = stage / name
+        for src in sorted(folder.rglob("*")):
+            dst = target / src.relative_to(folder)
+            if src.resolve() != src or dst.resolve() != dst:
+                raise RuntimeError("暂存或目标路径包含符号链接")
+            if src.is_file():
+                yield src, dst
 
 
-def compute_target_snapshot(root, cid, stage=None):
+def compute_target_snapshot(root, cid, files, has_proto):
     root = Path(root)
     db, summary = target_paths(root, cid)
     result = {
@@ -408,11 +427,10 @@ def compute_target_snapshot(root, cid, stage=None):
                     result["sum_row_sha256"] = hashlib.sha256(data.encode()).hexdigest()
         except sqlite3.Error:
             result["sum_row_sha256"] = "unreadable"
-    if stage:
-        result["files"] = {p.relative_to(root).as_posix(): sha256_file(p)
-                           for _, p in staged_files(stage, root, cid) if p.parent != root / "annotations"}
-        if (stage / "summary_effective.pb").is_file():
-            result["proto"] = sha256_file(root / "agyhub_summaries_proto.pb")
+    result["files"] = {p.relative_to(root).as_posix(): sha256_file(p)
+                       for _, p in files if p.parent != root / "annotations"}
+    if has_proto:
+        result["proto"] = sha256_file(root / "agyhub_summaries_proto.pb")
     return result
 
 
@@ -520,6 +538,9 @@ def validate_journal(root, jp, journal):
     db, summary = target_paths(root, cid)
     allowed = {db, summary, root / "agyhub_summaries_proto.pb", root / "annotations" / (cid + ".pbtxt")}
     brain = root / "brain" / cid
+    destinations = [brain]
+    if "workspace_scope" in journal:
+        destinations.append(workspace_dir(root, cid, journal["workspace_scope"]))
     if journal.get("version") == 2:
         allowed.update([Path(str(db) + "-wal"), Path(str(db) + "-shm")])
     for item in journal["entries"]:
@@ -532,7 +553,7 @@ def validate_journal(root, jp, journal):
                     dst = root / dst.relative_to(ancestor)
                     item["dst"] = str(dst)
                     break
-        if dst not in allowed and brain not in dst.parents:
+        if dst not in allowed and not any(folder in dst.parents for folder in destinations):
             raise RuntimeError("恢复目标不属于当前会话")
         if dst.resolve() != dst or (item["backup"] and jp.parent not in Path(item["backup"]).resolve().parents):
             raise RuntimeError("恢复路径越界")
@@ -547,10 +568,14 @@ def restore(root, jp, journal, held):
         dst = Path(item["dst"])
         try:
             require_stopped(root)
+            backup = None
             if item["existed"]:
                 backup = Path(item["backup"])
                 if not backup.is_file() or sha256_file(backup) != item["orig_sha256"]:
                     raise RuntimeError("缺失或损坏的备份：" + dst.name)
+            if dst == root / "agyhub_summaries_proto.pb":
+                restore_proto(dst, journal["conversation_id"], backup)
+            elif item["existed"]:
                 if dst in (primary, summary):
                     if dst not in held:
                         raise RuntimeError("目标数据库缺失，需手动恢复")
@@ -624,14 +649,16 @@ def apply(root, stage, cid, confirm_changed=False):
             raise TargetChanged("此暂存包已使用，请重新导入")
         db, summary = target_paths(root, cid)
         proto = root / "agyhub_summaries_proto.pb"
-        files = list(staged_files(stage, root, cid))
+        scope = state["workspace_scope"]
+        workspace = workspace_dir(root, cid, scope)
+        files = list(staged_files(stage, root, cid, workspace))
         proto_src = stage / "summary_effective.pb"
         target_files = [dst for _, dst in files] + ([proto] if proto_src.exists() else [])
         if any(p.resolve() != p for p in [db, summary, *target_files]):
             raise Busy("目标路径包含符号链接，无法安全写入")
         check_access([db, summary, *target_files])
         before_lock = db_revision((db, summary))
-        current = compute_target_snapshot(root, cid, stage)
+        current = compute_target_snapshot(root, cid, files, proto_src.is_file())
         if current["sum_row_sha256"] == "unreadable":
             raise Busy("无法读取目标摘要库")
         if (current["db_existed"] or current["sum_row_sha256"] or current["ann_sha256"]
@@ -657,7 +684,7 @@ def apply(root, stage, cid, confirm_changed=False):
                                "new_identity": [candidate.stat().st_dev, candidate.stat().st_ino]}
             else:
                 entries[dst] = backup_entry(root, folder, dst, held)
-        journal = {"version": 3, "status": "in_progress", "conversation_id": cid,
+        journal = {"version": 3, "status": "in_progress", "conversation_id": cid, "workspace_scope": scope,
                    "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "entries": list(entries.values())}
         write_json_atomic(jp, journal)
         fsync_dir(folder)
@@ -707,22 +734,32 @@ def apply(root, stage, cid, confirm_changed=False):
                 "backup_dir": str(folder), "journal_path": str(jp), "proto_updated": proto_src.is_file()}
 
 
-def stage_import(root, stage, cid, allow_overwrite, target_key, stage_only=False):
+def stage_import(root, stage, cid, allow_overwrite, target_key, stage_only=False, local_pull=False):
     if not UUID_RE.fullmatch(cid) or read_json(stage / "native_manifest.json")["conversation_id"].lower() != cid:
         raise RuntimeError("暂存会话 ID 不一致")
-    snap = compute_target_snapshot(root, cid, stage)
+    scope = hashlib.sha256(target_key.encode()).hexdigest()[:16] if local_pull else "remote"
+    workspace = workspace_dir(root, cid, scope)
+    files = list(staged_files(stage, root, cid, workspace))
+    docs = sum(workspace in dst.parents for _, dst in files)
+    snap = compute_target_snapshot(root, cid, files, (stage / "summary_effective.pb").is_file())
     if snap["db_existed"] and not allow_overwrite:
         raise RuntimeError("已存在相同会话 ID，需先确认覆盖")
     write_json_atomic(stage / "stage_state.json", {
         "conversation_id": cid, "target_key": target_key, "allow_overwrite": allow_overwrite,
+        "workspace_scope": scope,
         "staged_at": dt.datetime.now(dt.timezone.utc).isoformat(), "staged_target_snapshot": snap,
     })
     try:
         if stage_only:
             raise Busy("仅暂存，未修改正式数据")
-        return apply(root, stage, cid)
+        result = apply(root, stage, cid)
     except (Busy, TargetChanged) as exc:
-        return {"committed": False, "staged_only": True, "stage_reason": str(exc), "backup_dir": ""}
+        result = {"committed": False, "staged_only": True, "stage_reason": str(exc), "backup_dir": ""}
+    result["doc_count"] = docs
+    result["workspace_docs_copied"] = docs if result["committed"] else 0
+    destination = workspace if result["committed"] else stage / "workspace_docs"
+    result["docs_dir"] = str(destination) if docs else ""
+    return result
 
 
 def main():
@@ -735,7 +772,7 @@ def main():
             res = recover(root, Path(req["rollback"]).resolve())
         else:
             res = stage_import(root, Path(req["stage"]).resolve(), req["cid"], req["overwrite"],
-                               req["targetKey"], req["stageOnly"])
+                               req["targetKey"], req["stageOnly"], local_pull=True)
         print(json.dumps(res))
     elif sys.argv[1:2] == ["--rollback"] and len(sys.argv) == 3:
         recover(root, Path(sys.argv[2]).resolve())

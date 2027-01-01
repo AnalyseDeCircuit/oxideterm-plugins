@@ -115,9 +115,13 @@ class TarBuilder {
     this.chunks.push(...encodeEntry(arcname, buf, opts));
   }
 
-  addFile(localPath, arcname) {
-    const st = fs.statSync(localPath);
+  addFile(localPath, arcname, expectedSize) {
+    const st = fs.lstatSync(localPath);
+    if (!st.isFile() || (expectedSize !== undefined && st.size !== expectedSize)) {
+      throw new Error("文件在打包时发生变化，请重新预览。");
+    }
     const data = fs.readFileSync(localPath);
+    if (data.length !== st.size) throw new Error("文件在打包时发生变化，请重新预览。");
     this.addBuffer(arcname, data, {
       mode: st.mode & 0o777,
       mtimeSec: Math.floor(st.mtimeMs / 1000),
@@ -365,23 +369,6 @@ function safeExtractTar(buf, destDir, opts = {}) {
   return { saved, skipped, totalBytes };
 }
 
-function writeStreamChunk(stream, buf) {
-  return new Promise((resolve, reject) => {
-    if (!buf || !buf.length) return resolve();
-    const ok = stream.write(buf);
-    if (ok) return resolve();
-    const onDrain = () => {
-      stream.removeListener("error", onErr);
-      resolve();
-    };
-    const onErr = (err) => {
-      stream.removeListener("drain", onDrain);
-      reject(err);
-    };
-    stream.once("drain", onDrain);
-    stream.once("error", onErr);
-  });
-}
 
 /**
  * Stream entries ({ arcname, buffer } or { arcname, filePath }) into a .tar.gz file.
@@ -473,19 +460,17 @@ async function safeExtractTarGzFile(gzPath, destDir, opts = {}) {
     return true;
   };
 
-  const closeCurrentFile = () => {
-    if (!curOut) return Promise.resolve();
-    const s = curOut;
+  const closeCurrentFile = async () => {
+    const file = curOut;
     curOut = null;
-    return new Promise((resolve, reject) => {
-      s.once("finish", resolve);
-      s.once("error", reject);
-      s.end();
-    });
+    if (file) await file.close();
   };
 
+  const source = fs.createReadStream(gzPath, { highWaterMark: 65536 });
+  const gunzip = zlib.createGunzip();
+  source.once("error", (err) => gunzip.destroy(err));
+  source.pipe(gunzip);
   try {
-    const gunzip = fs.createReadStream(gzPath, { highWaterMark: 65536 }).pipe(zlib.createGunzip());
     for await (const chunk of gunzip) {
       if (sawEndMarker) {
         if (!isAllZero(chunk)) trailingInvalid = true;
@@ -563,7 +548,8 @@ async function safeExtractTarGzFile(gzPath, destDir, opts = {}) {
             state = curRemaining > 0 ? "data" : "pad";
             continue;
           }
-          curOut = fs.createWriteStream(san.target);
+          // Await each operation so a filesystem error cannot escape between chunks.
+          curOut = await fs.promises.open(san.target, overwrite ? "w" : "wx", 0o600);
           saved.push(san.cleaned);
           if (curRemaining === 0) {
             await closeCurrentFile();
@@ -580,7 +566,7 @@ async function safeExtractTarGzFile(gzPath, destDir, opts = {}) {
           if (curType === "x" || curType === "L" || curType === "g") {
             metaChunks.push(slice);
           } else if (curOut) {
-            await writeStreamChunk(curOut, slice);
+          await curOut.writeFile(slice);
             totalBytes += slice.length;
             if (totalBytes > maxTotalBytes) {
               throw new Error("归档展开大小超出上限，已中止。");
@@ -614,6 +600,9 @@ async function safeExtractTarGzFile(gzPath, destDir, opts = {}) {
     await closeCurrentFile().catch(() => {});
     fs.rmSync(destAbs, { recursive: true, force: true });
     throw err;
+  } finally {
+    source.destroy();
+    gunzip.destroy();
   }
 }
 

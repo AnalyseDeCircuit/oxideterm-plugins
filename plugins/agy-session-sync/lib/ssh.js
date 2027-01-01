@@ -274,9 +274,18 @@ function runProcessWithOutput(command, args, opts = {}) {
     });
     child.on("error", (err) => finishError(new Error(`无法启动 ssh 命令：${sanitizeErrorMessage(err.message)}`)));
     child.on("close", (code) => {
-      childClosed = true;
       exitCode = Number(code ?? 1);
-      maybeFinishOk();
+      const closed = () => {
+        childClosed = true;
+        maybeFinishOk();
+      };
+      if (stdinReadStream && !stdinReadStream.closed) {
+        stdinReadStream.once("close", closed);
+        stdinReadStream.unpipe(child.stdin);
+        stdinReadStream.destroy();
+      } else {
+        closed();
+      }
     });
 
     child.stdin.on("error", () => {
@@ -359,14 +368,19 @@ function copyToClipboard(text) {
   });
 }
 
-function openLocalFolder(dirPath) {
+async function openLocalFolder(dirPath) {
   try {
     const target = String(dirPath || "");
     if (!target) return false;
     const cmd = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
     const child = spawn(cmd, [target], { detached: true, stdio: "ignore", windowsHide: true });
-    child.unref();
-    return true;
+    return new Promise((resolve) => {
+      child.once("error", () => resolve(false));
+      child.once("spawn", () => {
+        child.unref();
+        resolve(true);
+      });
+    });
   } catch {
     return false;
   }

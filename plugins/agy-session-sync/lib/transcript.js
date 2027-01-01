@@ -324,7 +324,7 @@ function collectArtifactsAndDocs(convId, touchedPaths, opts = {}) {
   const includeUploads = opts.includeUploads !== false;
   const includeWorkspaceDocs = Boolean(opts.includeWorkspaceDocs);
   const maxFileMb = Math.max(1, Number(opts.maxFileMb || 30));
-  const maxTotalMb = Math.max(maxFileMb, Number(opts.maxTotalMb || 200));
+  const maxTotalMb = Math.max(1, Number(opts.maxTotalMb || 200));
   const maxFiles = Math.max(1, Number(opts.maxFiles || 500));
   const maxBytes = maxFileMb * 1024 * 1024;
   const maxTotalBytes = maxTotalMb * 1024 * 1024;
@@ -409,7 +409,7 @@ function collectArtifactsAndDocs(convId, touchedPaths, opts = {}) {
     if (!allowedRoots.length) {
       warnings.push("未配置授权工作区根目录（allowedWorkspaceRoots），已拒绝自动读取历史工具路径。");
     } else {
-      const usedNames = new Map();
+      const usedNames = new Set(files.map((f) => f.arcname.toLowerCase()));
       for (const rawP of touchedPaths) {
         if (!rawP || !path.isAbsolute(rawP) || !fs.existsSync(rawP)) continue;
         let real;
@@ -426,17 +426,13 @@ function collectArtifactsAndDocs(convId, touchedPaths, opts = {}) {
         }
         if (seenReal.has(real)) continue;
         const base = path.basename(rawP);
-        const count = usedNames.get(base) || 0;
-        usedNames.set(base, count + 1);
-        let arcname;
-        if (count === 0) {
-          arcname = `artifacts/workspace_docs/${base}`;
-        } else {
-          const ext = path.extname(base);
-          const stem = base.slice(0, base.length - ext.length);
-          arcname = `artifacts/workspace_docs/${stem}_${count}${ext}`;
+        const ext = path.extname(base);
+        const stem = base.slice(0, base.length - ext.length);
+        let arcname = `artifacts/workspace_docs/${base}`;
+        for (let suffix = 1; usedNames.has(arcname.toLowerCase()); suffix += 1) {
+          arcname = `artifacts/workspace_docs/${stem}_${suffix}${ext}`;
         }
-        addFile(rawP, arcname, rawP);
+        if (addFile(rawP, arcname, rawP)) usedNames.add(arcname.toLowerCase());
       }
     }
   }

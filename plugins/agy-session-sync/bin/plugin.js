@@ -17,6 +17,7 @@ const {
   getAgyRoot,
   getSyncedRoot,
   loadRegistry,
+  findMappingByLocal,
   recordMapping,
   deleteMapping,
   makeTargetKey,
@@ -325,7 +326,42 @@ function clearHostScopedState() {
   clearOverwriteConsent();
 }
 
+// Keep both cached tables on the same registry revision without another SSH query.
+function syncBindings(registry) {
+  state.registry = registry;
+  const target = currentHostTargetKey();
+  const byRemote = new Map();
+  for (const link of Object.values(registry.mappings)) {
+    if (link.confirmed && link.target_key === target && !byRemote.has(link.remote_id)) {
+      byRemote.set(link.remote_id, link);
+    }
+  }
+  for (const row of state.localConvs) {
+    const link = findMappingByLocal(registry, target, row.id);
+    row.linked_remote_id = link?.remote_id || "";
+    row.last_sync_at = link?.last_sync_at || "";
+  }
+  for (const row of state.remoteConvs) {
+    const link = byRemote.get(row.id);
+    row.matched_win_id = link?.win_id || "";
+    row.matched_win_title = link?.title || "";
+    row.match_type = link ? "精确关联" : "";
+    row.last_pulled_step = link?.last_pulled_remote_step ?? -1;
+    if (link) row.candidate_win_id = row.candidate_win_title = row.candidate_type = "";
+  }
+  const pending = state.pendingHandover;
+  if (pending && (pending.target_key !== target ||
+      (byRemote.get(pending.remote_id)?.win_id || "") !== pending.win_id)) {
+    state.pendingHandover = null;
+    state.pullSummaryMd = "";
+    state.lastDeltaText = "";
+  }
+}
+
+let searchTimer;
 function publishUI() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
   writeFrame({
     type: "registerContribution",
     registration: {
@@ -501,7 +537,6 @@ async function discoverHosts() {
 }
 
 async function refreshLocalConvs() {
-  state.registry = loadRegistry();
   refreshIncompleteJournals();
   const host = state.getSelectedHost();
   const targetKey = makeTargetKey(host);
@@ -581,7 +616,9 @@ function startBusy(action, label, fn, toastStart = "") {
         state.progressValue = 0;
         state.progressLabel = "";
       }
-      state.registry = loadRegistry();
+      if (action === "send" || action === "pull" || action === "refresh_local") {
+        syncBindings(loadRegistry());
+      }
       publishUI();
     });
 }
@@ -655,7 +692,8 @@ async function handleUiEvent(ev) {
   const { controlId, type, value } = p;
 
   if (controlId === "btn_cancel_op" && type === "click") {
-    cancelActiveOperation();
+    // CreateConversation has no undo. Never report it as cancelled or retryable.
+    if (state.busyAction !== "commit_handover") cancelActiveOperation();
     return { handled: true };
   }
   if (controlId === "panel_open_tab" && type === "click") {
@@ -705,16 +743,17 @@ async function handleUiEvent(ev) {
     return { handled: true };
   }
 
-  // Lag-free text inputs
+  if ((type === "input" || type === "change") && (controlId === "local_search" || controlId === "remote_search")) {
+    const field = controlId === "local_search" ? "localSearch" : "remoteSearch";
+    const text = String(value ?? "");
+    if (state[field] !== text) {
+      state[field] = text;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(publishUI, 120);
+    }
+    return { handled: true };
+  }
   if (type === "input") {
-    if (controlId === "local_search") {
-      state.localSearch = String(value || "");
-      return { handled: true };
-    }
-    if (controlId === "remote_search") {
-      state.remoteSearch = String(value || "");
-      return { handled: true };
-    }
     if (controlId === "manual_user") {
       state.manualHost.user = String(value || "").trim();
       return { handled: true };
@@ -828,6 +867,9 @@ async function handleUiEvent(ev) {
   }
 
   if (type === "click") {
+    if (state.busy && ["btn_confirm_link", "btn_delete_mapping", "btn_confirm_handover", "btn_cancel_handover"].includes(controlId)) {
+      return { handled: true };
+    }
     if (controlId === "btn_probe") {
       startBusy("probe", "正在探测远端 Antigravity 服务...", doProbe, "正在探测远端...");
     } else if (controlId === "btn_reload_hosts") {
@@ -994,7 +1036,7 @@ async function handleUiEvent(ev) {
                   `- 已发送包校验：\`sha256:${frozen.bundleSha256}\`\n` +
                   `- 暂存目录：\`${res.stage_dir}\`\n` +
                   `- 离线应用脚本：\`${res.apply_script}\`\n` +
-                  `\n请先完全退出远端 Antigravity 与 \`language_server\`，再执行 \`python3 ${res.apply_script}\` 完成校验、备份与安全应用（同步映射将在应用完成后更新）。`
+                  `\n请先完全退出远端 Antigravity 与 \`language_server\`，再执行 \`python3 ${res.apply_script}\` 完成校验、备份与安全应用。离线应用不会自动更新本机绑定；完成后请刷新远端列表并核对会话。`
                 : `**原生完整对话已安全写入远端**\n` +
                   `- 会话标题：${res.remote_title}（\`${res.remote_conversation_id}\`）\n` +
                   `- 已发送包校验：\`sha256:${frozen.bundleSha256}\`\n` +
@@ -1063,13 +1105,7 @@ async function handleUiEvent(ev) {
           host,
           confirmed: true,
         });
-        rc.matched_win_id = rc.candidate_win_id;
-        rc.matched_win_title = rc.candidate_win_title;
-        rc.match_type = "精确关联";
-        rc.candidate_win_id = "";
-        rc.candidate_win_title = "";
-        rc.candidate_type = "";
-        state.registry = loadRegistry();
+        syncBindings(loadRegistry());
         addLog(`已手动确认绑定：${host.name} :: ${rc.id.slice(0, 8)} ↔ ${rc.matched_win_id.slice(0, 8)}`);
         setNotice("success", "已确认绑定主机与完整会话 ID");
         publishUI();
@@ -1144,7 +1180,7 @@ async function handleUiEvent(ev) {
                 `- 校验结果：${res.step_count} steps · brain ${res.brain_files_staged} 文件（已校验通过）\n` +
                 `- 暂存目录：\`${res.stage_dir}\`\n` +
                 (res.docs_dir ? `- 工作区文档：\`${res.docs_dir}\`\n` : "") +
-                `\n> **安全应用步骤**：请先**完全退出本机 Antigravity（含系统托盘）**，然后双击运行 \`${res.reapply_cmd}\`（脚本会再次核对进程已退出、数据库完整性、ID 一致性，备份所有将被覆盖的文件并在出错时回滚），完成后再打开 Antigravity。`
+                `\n> **安全应用步骤**：请先**完全退出本机 Antigravity（含系统托盘）**，然后双击运行 \`${res.reapply_cmd}\`（脚本会再次核对进程已退出、数据库完整性、ID 一致性，备份所有将被覆盖的文件并在出错时回滚），完成后再打开 Antigravity。离线应用不会自动更新同步绑定，请刷新列表后核对会话。`
               : `**原生完整对话已安全写入本机**\n` +
                 `- 会话标题：${res.title}（\`${res.conversation_id}\`）\n` +
                 `- 原生步骤：${res.step_count} steps · brain ${res.brain_files_copied} 文件 · 文档 ${res.doc_count} 个\n` +
@@ -1162,7 +1198,7 @@ async function handleUiEvent(ev) {
           } else {
             const res = await prepareHandoverPullRemote(
               rc,
-              state.getSelectedHost(),
+            host,
               { ...state.opts, fullMode: mode === "handover_full" },
               state.settings,
               addLog,
@@ -1202,11 +1238,21 @@ async function handleUiEvent(ev) {
       const pending = state.pendingHandover;
       if (!pending) return { handled: true };
       const expectedCtx = { targetKey: currentHostTargetKey(), remoteId: state.selectedRemoteId };
-      startBusy("commit_handover", "正在创建本机续聊并提交...", async (_p, _e, isC) => {
-        const res = await commitPendingHandover(pending, expectedCtx);
-        if (isC()) return;
-        state.pendingHandover = null;
-        state.pullSummaryMd += `\n\n**已确认并创建本机续聊**：${res.new_local_title}（\`${res.new_local_id.slice(0, 8)}\`）`;
+      // Consume the confirmation synchronously, before the first asynchronous step.
+      state.pendingHandover = null;
+      state.pullSummaryMd = "";
+      startBusy("commit_handover", "正在创建本机续聊并提交...", async () => {
+        let res;
+        try {
+          res = await commitPendingHandover(pending, expectedCtx);
+        } catch (err) {
+          state.pullSummaryMd = "未能确认提交结果。请先检查本机会话，再决定是否重新拉回。";
+          throw err;
+        }
+        syncBindings(loadRegistry());
+        if (currentHostTargetKey() === expectedCtx.targetKey && state.selectedRemoteId === expectedCtx.remoteId) {
+          state.pullSummaryMd = `**已确认并创建本机续聊**：${res.new_local_title}（\`${res.new_local_id.slice(0, 8)}\`）`;
+        }
         await refreshLocalConvs();
         setNotice("success", "已创建续聊并更新同步进度");
         safeNotify("提交完成", res.new_local_title, "success");
@@ -1235,12 +1281,13 @@ async function handleUiEvent(ev) {
         publishUI();
       }
     } else if (controlId === "btn_open_synced") {
-      openLocalFolder(getSyncedRoot());
-      setNotice("info", "已打开同步文档目录", getSyncedRoot());
+      const dir = getSyncedRoot();
+      if (await openLocalFolder(dir)) setNotice("info", "已打开同步文档目录", dir);
+      else setNotice("error", "无法打开同步文档目录，请手动打开", dir);
       publishUI();
     } else if (controlId === "btn_delete_mapping") {
       if (state.selectedMappingId) {
-        state.registry = deleteMapping(state.selectedMappingId);
+        syncBindings(deleteMapping(state.selectedMappingId));
         state.selectedMappingId = "";
         setNotice("success", "已移除绑定记录");
         publishUI();
@@ -1309,6 +1356,7 @@ async function handleRequest(envelope) {
     case "deactivate":
     case "kill":
       cancelActiveOperation("插件已停用，正在终止传输并清理临时文件");
+      clearTimeout(searchTimer);
       stopping = true;
       process.stdout.write(
         `${JSON.stringify({

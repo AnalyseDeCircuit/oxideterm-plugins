@@ -75,7 +75,7 @@ function sshOptsFromSettings(settings = {}, extra = {}) {
 
 function quotaOptsFromSettings(settings = {}) {
   const maxFileMb = Math.max(1, Number(settings.maxFileMb || 30));
-  const maxTotalMb = Math.max(maxFileMb, Number(settings.maxTotalMb || 200));
+  const maxTotalMb = Math.max(1, Number(settings.maxTotalMb || 200));
   const maxFiles = Math.max(1, Number(settings.maxFiles || 500));
   return { maxFileMb, maxTotalMb, maxFiles };
 }
@@ -101,8 +101,36 @@ function sha256File(filePath) {
 }
 
 function targetDirKey(targetKey, convId) {
-  const hash = crypto.createHash("sha256").update(String(targetKey || "default")).digest("hex").slice(0, 8);
-  return `${hash}_${convId.slice(0, 8)}`;
+  const hash = crypto.createHash("sha256").update(String(targetKey || "default")).digest("hex").slice(0, 16);
+  return `${hash}_${assertSafeConvId(convId)}`;
+}
+
+// Including the manifest itself changes the length until both digit counts stabilize.
+function encodeManifest(manifest, name, sizeField, { maxFiles, maxFileMb, maxTotalMb }) {
+  const listing = manifest.file_list;
+  const metadata = { arc: name, size: 0 };
+  listing.unshift(metadata);
+  if (listing.length > maxFiles) throw new Error(`打包文件总数超过上限（${maxFiles}），已停止。`);
+  const names = new Set();
+  let total = 0;
+  for (const file of listing) {
+    const key = file.arc.toLowerCase();
+    if (names.has(key)) throw new Error(`归档文件名重复：${file.arc}`);
+    names.add(key);
+    total += file.size;
+  }
+  manifest.file_count = listing.length;
+  let data;
+  for (;;) {
+    manifest[sizeField] = total + metadata.size;
+    data = Buffer.from(JSON.stringify(manifest, null, 2));
+    if (metadata.size === data.length) break;
+    metadata.size = data.length;
+  }
+  const oversized = listing.find((file) => file.size > maxFileMb * 1024 * 1024);
+  if (oversized) throw new Error(`文件 ${oversized.arc} 超过单文件上限（${maxFileMb} MB）。`);
+  if (manifest[sizeField] > maxTotalMb * 1024 * 1024) throw new Error(`归档总大小超过上限（${maxTotalMb} MB）。`);
+  return data;
 }
 
 function buildConversationBundle(conv, opts = {}) {
@@ -113,12 +141,12 @@ function buildConversationBundle(conv, opts = {}) {
   const includeRawTranscript = Boolean(opts.includeRawTranscript);
   const includeWorkspaceDocs = Boolean(opts.includeWorkspaceDocs);
   const { maxFileMb, maxTotalMb, maxFiles } = quotaOptsFromSettings(opts);
-  const folderName = `${cid.slice(0, 8)}_${formatCompactTimestamp()}`;
+  const folderName = `${cid}_${formatCompactTimestamp()}`;
   const { mdText, turnCount, maxStep, touchedPaths } = buildHistoryMarkdown(conv, { fullMode });
   const maxInlineChars = Math.max(1000, Number(opts.maxInlineChars || 12000));
   const { tail, truncated } = buildInlineTail(mdText, maxInlineChars);
 
-  const { files, warnings, totalBytes: fileBytes } = collectArtifactsAndDocs(cid, touchedPaths, {
+  const { files, warnings } = collectArtifactsAndDocs(cid, touchedPaths, {
     includeArtifacts,
     includeUploads,
     includeWorkspaceDocs,
@@ -155,14 +183,6 @@ function buildConversationBundle(conv, opts = {}) {
     ...extraFiles.map((f) => ({ arc: f.arcname, origin: f.label, size: f.size })),
     ...files.map((f) => ({ arc: f.arcname, origin: f.label, size: f.size })),
   ];
-  const totalPayloadBytes = allFileEntries.reduce((acc, f) => acc + f.size, 0);
-  if (allFileEntries.length + 1 > maxFiles) {
-    throw new Error(`打包文件总数（${allFileEntries.length + 1}）超过上限（${maxFiles}），已停止。`);
-  }
-  if (totalPayloadBytes > maxTotalMb * 1024 * 1024) {
-    throw new Error(`打包总大小（${formatBytes(totalPayloadBytes)}）超过上限（${maxTotalMb} MB），已停止。`);
-  }
-
   const manifest = {
     source_id: cid,
     source_title: conv.title,
@@ -179,8 +199,6 @@ function buildConversationBundle(conv, opts = {}) {
     history_chars: mdText.length,
     inline_truncated: truncated,
     artifact_count: files.length,
-    file_count: allFileEntries.length,
-    total_payload_bytes: totalPayloadBytes,
     artifacts: files.map((f) => ({ arc: f.arcname, origin: f.label, size: f.size })),
     file_list: allFileEntries,
     warnings,
@@ -190,12 +208,12 @@ function buildConversationBundle(conv, opts = {}) {
   };
 
   const builder = new TarBuilder();
-  builder.addBuffer("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
+  builder.addBuffer("manifest.json", encodeManifest(manifest, "manifest.json", "total_payload_bytes", {
+    maxFiles, maxFileMb, maxTotalMb,
+  }));
   builder.addBuffer("conversation_history.md", Buffer.from(mdText, "utf8"));
-  for (const ef of extraFiles) builder.addFile(ef.localPath, ef.arcname);
-  for (const f of files) builder.addFile(f.localPath, f.arcname);
-
-  return { gzBuf: builder.toGzipBuffer(), manifest, warnings, totalBytes: fileBytes + historyBytes };
+  for (const f of [...extraFiles, ...files]) builder.addFile(f.localPath, f.arcname, f.size);
+  return { gzBuf: builder.toGzipBuffer(), manifest, warnings, totalBytes: manifest.total_payload_bytes };
 }
 
 async function probeRemote(host, settings = {}, extra = {}) {
@@ -373,15 +391,21 @@ async function sendConversationRemote(conv, host, opts = {}, settings = {}, log 
   return { ...res, warnings, bundleSize: gzBuf.length, fileList: manifest.file_list };
 }
 
+function currentLink(host, remoteId) {
+  return findMappingByRemote(loadRegistry(), makeTargetKey(host), remoteId);
+}
+
+function checkHandoverLink(host, remoteId, winId) {
+  if ((currentLink(host, remoteId)?.win_id || "") !== (winId || "")) {
+    throw new Error("会话绑定已变更，请重新拉回预览。");
+  }
+}
+
 async function dryRunPullRemote(remoteConv, host, opts = {}, settings = {}, extra = {}) {
   const fullMode = Boolean(opts.fullMode);
   const { maxFileMb, maxTotalMb, maxFiles } = quotaOptsFromSettings(settings);
-  const minStep =
-    opts.pullIncrementalOnly !== false &&
-    remoteConv.matched_win_id &&
-    Number(remoteConv.last_pulled_step ?? -1) >= 0
-      ? Number(remoteConv.last_pulled_step)
-      : -1;
+  const link = currentLink(host, remoteConv.id);
+  const minStep = opts.pullIncrementalOnly !== false ? link?.last_pulled_remote_step ?? -1 : -1;
   const { code, stdout, stderr } = await runRemotePython(host, REMOTE_PULL_PY, {
     ...sshOptsFromSettings(settings, extra),
     params: {
@@ -429,9 +453,8 @@ function copyTreeRecursive(srcDir, dstDir, collected) {
 async function prepareHandoverPullRemote(remoteConv, host, opts = {}, settings = {}, log = () => {}, onProgress = () => {}, extra = {}) {
   const rid = assertSafeConvId(remoteConv.id);
   const targetKey = makeTargetKey(host);
-  const winId = remoteConv.matched_win_id && isValidConvId(remoteConv.matched_win_id)
-    ? remoteConv.matched_win_id.toLowerCase()
-    : "";
+  const link = currentLink(host, rid);
+  const winId = link?.win_id ? assertSafeConvId(link.win_id) : "";
   const fullMode = Boolean(opts.fullMode);
   const includeArtifacts = opts.includeArtifacts !== false;
   const includeUploads = opts.includeUploads !== false;
@@ -439,7 +462,7 @@ async function prepareHandoverPullRemote(remoteConv, host, opts = {}, settings =
   const includeWorkspaceDocs = Boolean(opts.includeWorkspaceDocs);
   const { maxFileMb, maxTotalMb, maxFiles } = quotaOptsFromSettings(settings);
   const incremental = Boolean(winId) && opts.pullIncrementalOnly !== false;
-  const prevStep = incremental ? Number(remoteConv.last_pulled_step ?? -1) : -1;
+  const prevStep = incremental ? link.last_pulled_remote_step ?? -1 : -1;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy_pull_ho_"));
   try {
@@ -473,7 +496,7 @@ async function prepareHandoverPullRemote(remoteConv, host, opts = {}, settings =
     onProgress(65, `下载完成（${formatBytes(stdoutBytes)}），正在校验并解包...`);
     const nowTag = formatCompactTimestamp();
     const nowStr = formatNow();
-    const syncDir = path.join(getSyncedRoot(), targetDirKey(targetKey, winId || rid));
+    const syncDir = path.join(getSyncedRoot(), targetDirKey(targetKey, rid));
     const pullDir = path.join(syncDir, `pull_${nowTag}`);
     const extTmpDir = path.join(tmpDir, "ext");
 
@@ -493,7 +516,8 @@ async function prepareHandoverPullRemote(remoteConv, host, opts = {}, settings =
       throw new Error("包内远端会话 ID 与用户选中的会话 ID 不一致，已拒绝导入。");
     }
 
-    // Verified: copy from validated temp extract dir into syncDir/pullDir.
+    if (extra.signal?.aborted) throw new Error("操作已取消。");
+    checkHandoverLink(host, rid, winId);
     copyTreeRecursive(extTmpDir, pullDir, null);
     for (const w of manifest.warnings || []) log(`  [注意] ${w}`);
     const deltaMd = fs.readFileSync(path.join(pullDir, "remote_delta.md"), "utf8");
@@ -519,7 +543,7 @@ async function prepareHandoverPullRemote(remoteConv, host, opts = {}, settings =
       }
     }
 
-    const winConvTitle = remoteConv.matched_win_title || remoteConv.title;
+    const winConvTitle = link?.title || remoteConv.title;
     let winHistoryMd = "";
     if (winId) {
       const tps = getTranscriptPaths(winId);
@@ -652,10 +676,10 @@ async function commitPendingHandover(pending, expectedCtx = null) {
     throw new Error("没有待确认的交接内容。");
   }
   if (expectedCtx) {
-    if (expectedCtx.targetKey && pending.target_key !== expectedCtx.targetKey) {
+    if (pending.target_key !== expectedCtx.targetKey) {
       throw new Error("目标主机已切换，原交接确认已失效，请重新拉回预览。");
     }
-    if (expectedCtx.remoteId && pending.remote_id !== expectedCtx.remoteId) {
+    if (pending.remote_id !== expectedCtx.remoteId) {
       throw new Error("选中的远端会话已切换，原交接确认已失效，请重新拉回预览。");
     }
   }
@@ -666,6 +690,8 @@ async function commitPendingHandover(pending, expectedCtx = null) {
     }
   }
   const srv = await discoverLocalServer();
+  if (makeTargetKey(pending.host) !== pending.target_key) throw new Error("目标主机已变更，请重新拉回预览。");
+  checkHandoverLink(pending.host, pending.remote_id, pending.win_id);
   const created = await callConversationService(
     srv.addr,
     srv.token,
@@ -679,16 +705,16 @@ async function commitPendingHandover(pending, expectedCtx = null) {
     20000,
   );
   const newLocalId = String((created.conversation || {}).id || "").trim();
-  if (isValidConvId(pending.win_id || newLocalId)) {
-    recordMapping({
-      winId: pending.win_id || newLocalId,
-      remoteId: pending.remote_id,
-      title: pending.win_title,
-      host: pending.host,
-      lastPulledRemoteStep: pending.remote_max_step >= 0 ? pending.remote_max_step : null,
-      confirmed: true,
-    });
-  }
+  if (!isValidConvId(newLocalId)) throw new Error("未收到有效的新会话 ID，请先检查本机会话，避免重复提交。");
+  checkHandoverLink(pending.host, pending.remote_id, pending.win_id);
+  recordMapping({
+    winId: pending.win_id || newLocalId,
+    remoteId: pending.remote_id,
+    title: pending.win_title,
+    host: pending.host,
+    lastPulledRemoteStep: pending.remote_max_step >= 0 ? pending.remote_max_step : null,
+    confirmed: true,
+  });
   return {
     ok: true,
     new_local_id: newLocalId,
@@ -786,11 +812,8 @@ async function buildNativeBundleFile(conv, opts = {}) {
     if (hasAnnotation) entries.push({ arcname: "annotation.pbtxt", filePath: annPath, size: fs.statSync(annPath).size });
     entries.push(...brainEntries, ...wsEntries);
     const fileList = [
-      { arc: "native_manifest.json", size: 0 },
       ...entries.map((entry) => ({ arc: entry.arcname, size: entry.buffer?.length ?? entry.size })),
     ];
-    if (fileList.length > maxFiles) throw new Error(`原生会话文件总数超过上限（${maxFiles}），已停止。`);
-    const payloadBytes = fileList.reduce((total, file) => total + file.size, 0);
 
     const titlePrefix = opts.addPrefix ? String(opts.prefixText || "[迁入]").trim() || "[迁入]" : "";
     const baseTitle = String(row?.title || conv.title || cid);
@@ -806,8 +829,6 @@ async function buildNativeBundleFile(conv, opts = {}) {
       brain_file_count: brainEntries.length,
       brain_size: brainBytes,
       doc_count: wsEntries.length,
-      total_bytes: payloadBytes,
-      file_count: fileList.length,
       file_list: fileList,
       docs: wsEntries.map((w) => ({ arc: w.arcname, origin: w.label, size: w.size })),
       has_summary: row !== null,
@@ -816,16 +837,9 @@ async function buildNativeBundleFile(conv, opts = {}) {
       warnings: wsCollected.warnings,
     };
 
-    // Only the digit counts of the two sizes can change the manifest's length.
-    let metadata = Buffer.from(JSON.stringify(manifest, null, 2));
-    while (fileList[0].size !== metadata.length) {
-      fileList[0].size = metadata.length;
-      manifest.total_bytes = payloadBytes + metadata.length;
-      metadata = Buffer.from(JSON.stringify(manifest, null, 2));
-    }
-    const oversized = fileList.find((file) => file.size > maxFileBytes);
-    if (oversized) throw new Error(`原生文件 ${oversized.arc} 超过单文件上限（${maxFileMb} MB）。`);
-    if (manifest.total_bytes > maxTotalBytes) throw new Error(`原生会话总大小超过上限（${maxTotalMb} MB），已停止。`);
+    const metadata = encodeManifest(manifest, "native_manifest.json", "total_bytes", {
+      maxFiles, maxFileMb, maxTotalMb,
+    });
     entries.unshift({ arcname: fileList[0].arc, buffer: metadata });
 
     const gzPath = path.join(tmpDir, "native_bundle.tar.gz");
@@ -988,13 +1002,6 @@ async function pullNativeConversationRemote(remoteConv, host, opts = {}, setting
       allowOverwrite: Boolean(opts.allowOverwrite),
     });
 
-    const syncDocsDir = path.join(getSyncedRoot(), targetDirKey(targetKey, rid), "generated_docs");
-    const pulledWsDir = path.join(extDir, "workspace_docs");
-    const wsCopied = [];
-    if (fs.existsSync(pulledWsDir)) {
-      copyTreeRecursive(pulledWsDir, syncDocsDir, wsCopied);
-    }
-
     // Update sync mapping ONLY when actually committed (not when staged_only).
     if (res.committed) {
       recordMapping({
@@ -1013,8 +1020,6 @@ async function pullNativeConversationRemote(remoteConv, host, opts = {}, setting
       mode: "native",
       ...res,
       bundle_size: stdoutBytes,
-      doc_count: wsCopied.length,
-      docs_dir: wsCopied.length ? syncDocsDir : "",
       warnings: mf.warnings || [],
     };
   } finally {

@@ -274,7 +274,7 @@ def main():
         params = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8")) if len(sys.argv) > 1 else {}
         max_files = max(1, int(params.get("max_files", 500)))
         max_single_mb = max(1, int(params.get("max_file_mb", 30)))
-        max_total_mb = max(max_single_mb, int(params.get("max_total_mb", 200)))
+        max_total_mb = max(1, int(params.get("max_total_mb", 200)))
 
         gz_path = os.path.join(tmp_dir, "incoming.tar.gz")
         total_in = 0
@@ -390,9 +390,42 @@ except Exception as e:
     raise SystemExit(1)
 `;
 
+const REMOTE_ARCHIVE_HELPERS = String.raw`
+def reserve_workspace_name(used, filename):
+    stem, ext = os.path.splitext(filename)
+    name = filename
+    suffix = 0
+    while name.lower() in used:
+        suffix += 1
+        name = f"{stem}_{suffix}{ext}"
+    used.add(name.lower())
+    return name
+
+def encode_archive_manifest(manifest, name, payload, max_files, max_bytes, max_total):
+    listing = [{"arc": name, "size": 0}]
+    listing.extend({"arc": arc, "size": size} for arc, size in payload)
+    if len(listing) > max_files:
+        raise RuntimeError("归档文件数超过上限。")
+    if len({entry["arc"].lower() for entry in listing}) != len(listing):
+        raise RuntimeError("归档包含重复的文件名。")
+    manifest["file_count"] = len(listing)
+    manifest["file_list"] = listing
+    total = sum(size for _, size in payload)
+    while True:
+        manifest["total_bytes"] = total + listing[0]["size"]
+        data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(data) == listing[0]["size"]:
+            break
+        listing[0]["size"] = len(data)
+    if any(f["size"] > max_bytes for f in listing) or manifest["total_bytes"] > max_total:
+        raise RuntimeError("归档超出单文件或总大小上限。")
+    return data
+`;
+
 const REMOTE_PULL_PY =
   "import base64, datetime as dt, json, sys, tempfile\n" +
   REMOTE_COMMON_HELPERS +
+  REMOTE_ARCHIVE_HELPERS +
   String.raw`
 USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 DOC_TOOLS = {"write_file", "edit_file", "write_to_file", "create_file"}
@@ -549,7 +582,7 @@ def main():
     inc_ws = bool(params.get("include_workspace_docs", False))
     allowed_roots = _parse_allowed_roots(params.get("allowed_workspace_roots", ""))
     max_file_mb = max(1, int(params.get("max_file_mb", 30)))
-    max_total_mb = max(max_file_mb, int(params.get("max_total_mb", 200)))
+    max_total_mb = max(1, int(params.get("max_total_mb", 200)))
     max_files = max(1, int(params.get("max_files", 500)))
     max_bytes = max_file_mb * 1024 * 1024
     max_total_bytes = max_total_mb * 1024 * 1024
@@ -617,7 +650,7 @@ def main():
         if not allowed_roots:
             warnings.append("远端未配置授权工作区根目录（remoteAllowedWorkspaceRoots），已拒绝读取历史工具路径。")
         else:
-            used_names = {}
+            used_names = set()
             for raw_p in touched_all:
                 if not raw_p.startswith("/") or os.path.islink(raw_p) or not os.path.isfile(raw_p):
                     continue
@@ -627,14 +660,8 @@ def main():
                     continue
                 if real in seen_real:
                     continue
-                bn = os.path.basename(raw_p)
-                if bn in used_names:
-                    used_names[bn] += 1
-                    stem, ext = os.path.splitext(bn)
-                    arc = f"generated_docs/workspace_docs/{stem}_{used_names[bn]}{ext}"
-                else:
-                    used_names[bn] = 0
-                    arc = f"generated_docs/workspace_docs/{bn}"
+                name = reserve_workspace_name(used_names, os.path.basename(raw_p))
+                arc = f"generated_docs/workspace_docs/{name}"
                 try_add(raw_p, arc, raw_p)
 
     manifest = {
@@ -660,29 +687,36 @@ def main():
         "warnings": warnings,
     }
 
+    generated = {"remote_delta.md": delta_md.encode("utf-8"), "remote_full_history.md": full_md.encode("utf-8")}
+    sources = [(real, arc, size) for real, arc, _, size in files]
+    if manifest["has_transcript"]:
+        sources.append((tp_compact, "remote_transcript.jsonl", os.path.getsize(tp_compact)))
+    if manifest["has_transcript_full"]:
+        sources.append((tp_full, "remote_transcript_full.jsonl", os.path.getsize(tp_full)))
+    payload = [(name, len(data)) for name, data in generated.items()]
+    payload.extend((arc, size) for _, arc, size in sources)
+    generated["manifest.json"] = encode_archive_manifest(
+        manifest, "manifest.json", payload, max_files, max_bytes, max_total_bytes)
     if dry_run:
         sys.stdout.write(json.dumps(manifest, ensure_ascii=False))
         return
 
     tmp_dir = tempfile.mkdtemp(prefix="agy_pull_")
     try:
+        import io
         gz_path = os.path.join(tmp_dir, "bundle.tar.gz")
         with tarfile.open(gz_path, mode="w:gz") as tf:
-            def add_bytes(name, data):
-                import io
+            for name, data in generated.items():
                 ti = tarfile.TarInfo(name=name)
                 ti.size = len(data)
                 ti.mtime = int(dt.datetime.now().timestamp())
                 tf.addfile(ti, io.BytesIO(data))
-            add_bytes("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-            add_bytes("remote_delta.md", delta_md.encode("utf-8"))
-            add_bytes("remote_full_history.md", full_md.encode("utf-8"))
-            if inc_raw and os.path.isfile(tp_compact):
-                tf.add(tp_compact, arcname="remote_transcript.jsonl")
-            if inc_raw and full_mode and os.path.isfile(tp_full):
-                tf.add(tp_full, arcname="remote_transcript_full.jsonl")
-            for real, arc, _, _ in files:
-                tf.add(real, arcname=arc)
+            for real, arc, size in sources:
+                info = tf.gettarinfo(real, arcname=arc)
+                if not info.isfile() or info.size != size:
+                    raise RuntimeError("文件在打包期间发生变化，请重新预检。")
+                with open(real, "rb") as source:
+                    tf.addfile(info, source)
         with open(gz_path, "rb") as f:
             while True:
                 chunk = f.read(65536)
@@ -708,6 +742,8 @@ def _pb_read_varint(buf, i):
     while i < n:
         b = buf[i]
         i += 1
+        if shift > 63 or (shift == 63 and b > 1):
+            raise ValueError("invalid protobuf varint")
         val |= (b & 0x7F) << shift
         if not (b & 0x80):
             return val, i
@@ -733,24 +769,22 @@ def _pb_parse(buf):
         start = i
         tag, i = _pb_read_varint(buf, i)
         fn, wt = tag >> 3, tag & 7
+        if fn == 0 or fn > 0x1fffffff:
+            raise ValueError("invalid protobuf field number")
         if wt == 0:
             val, i = _pb_read_varint(buf, i)
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 1:
-            val = buf[i:i+8]
-            i += 8
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 2:
-            ln, i = _pb_read_varint(buf, i)
-            val = buf[i:i+ln]
-            i += ln
-            fields.append((fn, wt, val, buf[start:i]))
-        elif wt == 5:
-            val = buf[i:i+4]
-            i += 4
-            fields.append((fn, wt, val, buf[start:i]))
+        elif wt in (1, 2, 5):
+            if wt == 2:
+                size, i = _pb_read_varint(buf, i)
+            else:
+                size = 8 if wt == 1 else 4
+            if size > n - i:
+                raise ValueError("truncated protobuf field")
+            val = buf[i:i+size]
+            i += size
         else:
             raise ValueError(f"unsupported wire type {wt}")
+        fields.append((fn, wt, val, buf[start:i]))
     return fields
 
 def _pb_enc_bytes(fn, data):
@@ -879,6 +913,7 @@ def _verify_sqlite_db(db_path, expected_cid):
 const REMOTE_PULL_NATIVE_PY =
   "import base64, json, sqlite3, sys, tempfile\n" +
   REMOTE_COMMON_HELPERS +
+  REMOTE_ARCHIVE_HELPERS +
   REMOTE_NATIVE_PB_HELPERS +
   String.raw`
 DOC_TOOLS = {"write_file", "edit_file", "write_to_file", "create_file"}
@@ -928,7 +963,7 @@ def main():
     inc_ws = bool(params.get("include_workspace_docs", False))
     allowed_roots = _parse_allowed_roots(params.get("allowed_workspace_roots", ""))
     max_file_mb = max(1, int(params.get("max_file_mb", 30)))
-    max_total_mb = max(max_file_mb, int(params.get("max_total_mb", 200)))
+    max_total_mb = max(1, int(params.get("max_total_mb", 200)))
     max_files = max(1, int(params.get("max_files", 500)))
     max_file_bytes = max_file_mb * 1024 * 1024
     max_total_bytes = max_total_mb * 1024 * 1024
@@ -987,7 +1022,7 @@ def main():
         if not allowed_roots:
             warnings.append("远端未配置授权工作区根目录（remoteAllowedWorkspaceRoots），已拒绝读取历史工具路径。")
         else:
-            used_names = {}
+            used_names = set()
             for raw_p in find_touched_docs(brain_dir):
                 if os.path.islink(raw_p) or not os.path.isfile(raw_p):
                     continue
@@ -1002,10 +1037,8 @@ def main():
                     warnings.append(f"跳过超限工作区文档（>{max_file_mb}MB）：{os.path.basename(raw_p)}")
                     continue
                 seen_real.add(real)
-                bn = os.path.basename(raw_p)
-                cnt = used_names.get(bn, 0)
-                used_names[bn] = cnt + 1
-                arc = f"workspace_docs/{bn}" if cnt == 0 else f"workspace_docs/{os.path.splitext(bn)[0]}_{cnt}{os.path.splitext(bn)[1]}"
+                name = reserve_workspace_name(used_names, os.path.basename(raw_p))
+                arc = f"workspace_docs/{name}"
                 ws_files.append((real, arc, raw_p, sz))
 
     summary_bytes = json.dumps(summary_row or {}, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1016,8 +1049,6 @@ def main():
         payload.append(("annotation.pbtxt", os.path.getsize(ann_path)))
     payload.extend((arc, size) for _, arc, size in brain_files)
     payload.extend((arc, size) for _, arc, _, size in ws_files)
-    if len(payload) + 1 > max_files:
-        raise RuntimeError("原生会话文件总数超过上限。")
 
     manifest = {
         "ok": True,
@@ -1028,7 +1059,6 @@ def main():
         "db_size": db_size,
         "brain_file_count": len(brain_files),
         "brain_size": brain_bytes,
-        "file_count": len(payload) + 1,
         "doc_count": len(ws_files),
         "docs": [{"arc": a, "origin": o, "size": s} for _, a, o, s in ws_files],
         "has_summary": summary_row is not None,
@@ -1039,19 +1069,7 @@ def main():
 
     def encode_manifest():
         payload[0] = ("conversation.db", manifest["db_size"])
-        listing = [{"arc": "native_manifest.json", "size": 0}]
-        listing.extend({"arc": arc, "size": size} for arc, size in payload)
-        manifest["file_list"] = listing
-        total = sum(size for _, size in payload)
-        while True:
-            manifest["total_bytes"] = total + listing[0]["size"]
-            data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
-            if len(data) == listing[0]["size"]:
-                break
-            listing[0]["size"] = len(data)
-        if any(f["size"] > max_file_bytes for f in listing) or manifest["total_bytes"] > max_total_bytes:
-            raise RuntimeError("原生会话文件超出单文件或总大小上限。")
-        return data
+        return encode_archive_manifest(manifest, "native_manifest.json", payload, max_files, max_file_bytes, max_total_bytes)
 
     if dry_run:
         encode_manifest()
@@ -1136,7 +1154,7 @@ def main():
         allow_overwrite = bool(params.get("allow_overwrite", False))
         max_files = max(1, int(params.get("max_files", 500)))
         max_single_mb = max(1, int(params.get("max_file_mb", 30)))
-        max_total_mb = max(max_single_mb, int(params.get("max_total_mb", 200)))
+        max_total_mb = max(1, int(params.get("max_total_mb", 200)))
 
         gz_path = os.path.join(tmp_dir, "incoming.tar.gz")
         total_in = 0
@@ -1218,20 +1236,11 @@ def main():
                     shutil.copy2(sp, dp)
                     brain_rels.append(rel)
 
-        # Workspace docs always land in an isolated imported_sessions folder (never overwriting live code).
-        ws_dir = os.path.join(root, "imported_sessions", id8, "workspace_docs")
-        ws_copied = 0
+        # Workspace documents must survive a staged-only response without
+        # changing the visible destination until the shared writer commits.
         src_ws = os.path.join(ext_dir, "workspace_docs")
         if os.path.isdir(src_ws):
-            os.makedirs(ws_dir, exist_ok=True)
-            for r, _, fns in os.walk(src_ws):
-                for fn in sorted(fns):
-                    sp = os.path.join(r, fn)
-                    rel = os.path.relpath(sp, src_ws)
-                    dp = os.path.join(ws_dir, rel)
-                    os.makedirs(os.path.dirname(dp), exist_ok=True)
-                    shutil.copy2(sp, dp)
-                    ws_copied += 1
+            shutil.copytree(src_ws, os.path.join(stage_dir, "workspace_docs"))
 
         sum_db = os.path.join(root, "conversation_summaries.db")
         remapped = False
@@ -1300,9 +1309,8 @@ def main():
             "title_prefix": title_prefix, "step_count": step_count,
             "brain_files_staged": len(brain_rels),
             "brain_files_copied": len(brain_rels) if result["committed"] else 0,
-            "workspace_docs_copied": ws_copied,
             "stage_dir": stage_dir, "apply_script": str(apply_py),
-            "remote_dir": os.path.join(root, "imported_sessions", id8),
+            "remote_dir": os.path.join(root, "imported_sessions", cid),
             "remapped_project": remapped, "extracted_files": extracted,
         }, ensure_ascii=False))
     finally:

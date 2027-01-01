@@ -97,7 +97,7 @@ function makeTargetKey(host) {
   if (host.source === "ssh-config" && host.alias) {
     return `sshcfg:${String(host.alias).trim()}`;
   }
-  const user = String(host.user || "").trim().toLowerCase();
+  const user = String(host.user || "").trim();
   const addr = String(host.host || "").trim().toLowerCase();
   const port = Number(host.port || 22);
   if (!addr) return "";
@@ -156,9 +156,22 @@ function loadRegistry(customPath) {
     const raw = JSON.parse(fs.readFileSync(target, "utf8"));
     if (raw && typeof raw === "object") {
       if (raw.version === 2 && raw.mappings && typeof raw.mappings === "object") {
+        // Old manual keys folded the username; never give that link to
+        // another login that differs only in case.
+        const mappings = Object.create(null);
+        for (const [key, item] of Object.entries(raw.mappings)) {
+          if (String(item?.target_key).startsWith("manual:") && item.remote_host && item.win_id) {
+            const target = makeTargetKey({ user: item.remote_user, host: item.remote_host, port: item.remote_port });
+            item.target_key = target;
+            item.mapping_key = makeMappingKey(target, item.win_id);
+            mappings[item.mapping_key] = item;
+          } else {
+            mappings[key] = item;
+          }
+        }
         return {
           version: 2,
-          mappings: raw.mappings,
+          mappings,
           legacy_mappings: raw.legacy_mappings && typeof raw.legacy_mappings === "object" ? raw.legacy_mappings : {},
         };
       }
@@ -235,7 +248,7 @@ function recordMapping({
   const reg = loadRegistry(registryPath);
   const existing = reg.mappings[mapKey] || {};
   const next = {
-    ...existing,
+    ...(existing.remote_id === rId ? existing : {}),
     mapping_key: mapKey,
     target_key: targetKey,
     target_label: String(host.name || host.alias || host.host || targetKey),
@@ -278,6 +291,12 @@ function parseSshConfigHosts(configPath) {
   const text = fs.readFileSync(target, "utf8");
   const blocks = [];
   let current = null;
+  const finishBlock = () => {
+    if (!current) return;
+    const { aliases, ...settings } = current;
+    for (const alias of aliases) blocks.push({ ...settings, alias, host: settings.host || alias });
+    current = null;
+  };
 
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -287,15 +306,16 @@ function parseSshConfigHosts(configPath) {
     const key = match[1].toLowerCase();
     const val = match[2].trim();
 
-    if (key === "host") {
-      if (current) blocks.push(current);
-      const aliases = val
-        .split(/\s+/)
-        .filter((a) => !a.includes("*") && !a.includes("?") && !a.startsWith("!") && !a.startsWith("-"));
+    if (key === "host" || key === "match") {
+      finishBlock();
+      if (key === "match") continue;
+      const aliases = val.split("#", 1)[0].trim().split(/\s+/)
+        .map((a) => a.replace(/^"([^"]+)"$/, "$1"))
+        .filter((a) => /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(a));
       current = aliases.length
         ? {
-            alias: aliases[0],
-            host: aliases[0],
+            aliases,
+            host: "",
             user: "",
             port: 22,
             hasExplicitPort: false,
@@ -320,7 +340,7 @@ function parseSshConfigHosts(configPath) {
       current.identityFile = val.replace(/^["']|["']$/g, "");
     }
   }
-  if (current) blocks.push(current);
+  finishBlock();
 
   const seenAliases = new Set();
   const out = [];

@@ -69,7 +69,7 @@
 
 ### 方式一：解压放入插件目录（当前 OxideTerm `2.6.0` 推荐）
 
-> **注意**：OxideTerm `2.6.0`（及核对时的上游 `main`）的「本地导入插件」按钮存在自锁 bug，导入 ZIP 会一直卡在 `正在安装 AGY 会话互传`（详见下方[已知问题与解决办法](#已知问题本地导入插件卡在正在安装-agy-会话互传)）。请先改用目录放入方式安装：
+> **注意**：OxideTerm `2.6.0`（及核对时的上游 `main`）的「本地导入插件」按钮存在自锁 bug，导入 ZIP 会一直卡在 `正在安装 AGY 会话互传`（详见下方[已知问题与解决办法](#已知问题本地导入插件卡在-正在安装-agy-会话互传)）。请先改用目录放入方式安装：
 
 1. 在 [GitHub Release](https://github.com/Sufun123/agy-session-sync/releases) 页面的 **Assets** 下载对应平台的 ZIP 安装包（如 `agy-session-sync-1.4.0-x86_64-pc-windows-msvc.zip`）。
 2. 完全关闭 **OxideTerm**。
@@ -117,6 +117,8 @@
 ---
 
 ## 开发、测试与打包
+
+测试需要 Python 3.9+（含 `sqlite3`）。打包工具取决于执行命令的系统，与输出平台无关：Windows 需要 `python`，macOS 和 Linux 需要 `zip`。
 
 ```bash
 npm run check
