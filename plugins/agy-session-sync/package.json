@@ -1,0 +1,15 @@
+{
+  "name": "oxideterm-agy-session-sync",
+  "version": "1.4.0",
+  "description": "OxideTerm native plugin for hardened bidirectional Google Antigravity native DB and handover session sync over OpenSSH.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "test": "node --test test/core.test.js",
+    "check": "node --check bin/plugin.js && node --check lib/config.js && node --check lib/tar.js && node --check lib/transcript.js && node --check lib/antigravity.js && node --check lib/native_db.js && node --check lib/remote_scripts.js && node --check lib/ssh.js && node --check lib/transfer.js && node --check lib/ui.js",
+    "package:win": "node scripts/package.mjs windows",
+    "package:unix": "node scripts/package.mjs unix"
+  }
+}
