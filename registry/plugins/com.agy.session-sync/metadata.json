@@ -1,0 +1,22 @@
+{
+  "id": "com.agy.session-sync",
+  "name": "AGY 会话互传",
+  "description": "在本地 Antigravity 与远端 Linux SSH 主机之间双向迁移原生完整对话（安全暂存/独占校验/备份回滚）或免重启交接续聊。新建独立 OpenSSH 连接，不保存密码。",
+  "author": "Sufun123",
+  "license": "MIT",
+  "tags": [
+    "utilities",
+    "workspace"
+  ],
+  "updatedAt": "2027-01-01T15:05:14Z",
+  "listedAt": "2027-01-01T15:05:27.547Z",
+  "latestReleaseAt": "2027-01-01T15:05:14Z",
+  "order": 76,
+  "legacy": {
+    "version": "1.4.1",
+    "engines": {
+      "oxideterm": ">=2.6.0, <3.0.0"
+    },
+    "minOxidetermVersion": "2.6.0"
+  }
+}
