@@ -1,0 +1,117 @@
+{
+  "id": "com.agy.session-sync",
+  "name": "AGY 会话互传",
+  "version": "1.4.1",
+  "description": "在本地 Antigravity 与远端 Linux SSH 主机之间双向迁移原生完整对话（安全暂存/独占校验/备份回滚）或免重启交接续聊。新建独立 OpenSSH 连接，不保存密码。",
+  "author": "Sufun123",
+  "license": "MIT",
+  "engines": {
+    "oxideterm": ">=2.6.0, <3.0.0"
+  },
+  "tags": [
+    "utilities",
+    "workspace"
+  ],
+  "runtime": {
+    "kind": "process",
+    "entry": "bin/plugin"
+  },
+  "permissions": {
+    "capabilities": [
+      "ui.write",
+      "connections.read",
+      "sessions.read"
+    ]
+  },
+  "contributes": {
+    "tabs": [
+      {
+        "id": "agy-sync",
+        "title": "AGY 会话互传",
+        "icon": "arrow-left-right"
+      }
+    ],
+    "sidebarPanels": [
+      {
+        "id": "agy-sync-panel",
+        "title": "AGY 会话",
+        "icon": "arrow-left-right",
+        "position": "top"
+      }
+    ],
+    "settings": [
+      {
+        "id": "model",
+        "type": "select",
+        "default": "flash",
+        "title": "交接默认模型",
+        "description": "创建远端续聊或本地合并会话时使用的模型。",
+        "options": [
+          { "label": "flash（推荐）", "value": "flash" },
+          { "label": "pro", "value": "pro" },
+          { "label": "flash_lite", "value": "flash_lite" }
+        ]
+      },
+      {
+        "id": "maxFileMb",
+        "type": "number",
+        "default": 30,
+        "title": "单文件大小上限 (MB)",
+        "description": "双向均严格执行；原生模式若必备文件超过此上限会停止。"
+      },
+      {
+        "id": "maxTotalMb",
+        "type": "number",
+        "default": 200,
+        "title": "单次总展开大小上限 (MB)",
+        "description": "打包与解包总展开字节上限，防止异常归档或磁盘耗尽。"
+      },
+      {
+        "id": "maxFiles",
+        "type": "number",
+        "default": 500,
+        "title": "单次归档文件数上限",
+        "description": "打包与解包文件数量上限。"
+      },
+      {
+        "id": "maxInlineChars",
+        "type": "number",
+        "default": 12000,
+        "title": "内联历史尾段上限 (字符)",
+        "description": "交接模式确认提交给模型的最近对话最大字符数。"
+      },
+      {
+        "id": "allowedWorkspaceRoots",
+        "type": "string",
+        "default": "",
+        "title": "本机授权工作区根目录（可选）",
+        "description": "多个绝对路径用分号分隔。留空时拒绝自动读取历史工具路径中的本机工作区文件。"
+      },
+      {
+        "id": "remoteAllowedWorkspaceRoots",
+        "type": "string",
+        "default": "",
+        "title": "远端授权工作区根目录（可选）",
+        "description": "多个绝对路径用分号分隔。留空时拒绝自动读取历史工具路径中的远端工作区文件。"
+      },
+      {
+        "id": "identityFile",
+        "type": "string",
+        "default": "",
+        "title": "SSH 私钥路径（可选）",
+        "description": "留空时自动使用 ~/.ssh/config 与 ssh-agent。"
+      },
+      {
+        "id": "strictHostKey",
+        "type": "select",
+        "default": "yes",
+        "title": "HostKey 校验策略",
+        "description": "默认严格校验 known_hosts（yes）。仅在您确认首次信任新主机时切换为 accept-new；已禁用 no。",
+        "options": [
+          { "label": "yes（严格校验，推荐）", "value": "yes" },
+          { "label": "accept-new（首次自动信任）", "value": "accept-new" }
+        ]
+      }
+    ]
+  }
+}
