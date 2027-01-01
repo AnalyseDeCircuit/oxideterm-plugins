@@ -388,50 +388,52 @@ function writeStreamChunk(stream, buf) {
  */
 async function writeTarGzFile(outPath, entries) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const gzip = zlib.createGzip({ level: 6 });
-  const out = fs.createWriteStream(outPath);
-  const done = new Promise((resolve, reject) => {
-    out.once("finish", resolve);
-    out.once("error", reject);
-    gzip.once("error", reject);
-  });
-  gzip.pipe(out);
+  await require("node:stream/promises").pipeline(
+    tarChunks(entries), zlib.createGzip({ level: 6 }), fs.createWriteStream(outPath),
+  );
+  return fs.statSync(outPath).size;
+}
 
+async function* tarChunks(entries) {
   for (const item of entries) {
     const norm = String(item.arcname).replace(/\\/g, "/");
     const isFile = Boolean(item.filePath);
     const st = isFile ? fs.statSync(item.filePath) : null;
     const size = isFile ? st.size : Buffer.byteLength(item.buffer || Buffer.alloc(0));
+    if ((st && !st.isFile()) || (item.size !== undefined && item.size !== size)) {
+      throw new Error("文件在打包时发生变化，请重新预览。");
+    }
     const mode = item.mode ?? (isFile ? st.mode & 0o777 : 0o644);
     const mtime = item.mtimeSec ?? (isFile ? Math.floor(st.mtimeMs / 1000) : Math.floor(Date.now() / 1000));
     const pathBuf = Buffer.from(norm, "utf8");
     const needsPax = !isPureAscii(norm) || pathBuf.length > 99;
     if (needsPax) {
       const paxData = buildPaxRecord("path", norm);
-      await writeStreamChunk(gzip, writeHeader(Buffer.from("PaxHeader/entry", "ascii"), paxData.length, 0o644, mtime, "x"));
-      await writeStreamChunk(gzip, paxData);
-      await writeStreamChunk(gzip, padBlock(paxData.length));
+      yield writeHeader(Buffer.from("PaxHeader/entry", "ascii"), paxData.length, 0o644, mtime, "x");
+      yield paxData;
+      yield padBlock(paxData.length);
     }
     const fallbackName = needsPax
       ? Buffer.from(`entry_${Buffer.from(norm).toString("hex").slice(0, 16)}`, "ascii")
       : pathBuf;
-    await writeStreamChunk(gzip, writeHeader(fallbackName, size, mode, mtime, "0"));
+    yield writeHeader(fallbackName, size, mode, mtime, "0");
     if (isFile) {
       if (size > 0) {
         const rs = fs.createReadStream(item.filePath, { highWaterMark: 65536 });
+        let remaining = size;
         for await (const chunk of rs) {
-          await writeStreamChunk(gzip, chunk);
+          remaining -= chunk.length;
+          if (remaining < 0) throw new Error("文件在打包时增大，请重新预览。");
+          yield chunk;
         }
+        if (remaining) throw new Error("文件在打包时缩小，请重新预览。");
       }
     } else if (size > 0) {
-      await writeStreamChunk(gzip, Buffer.from(item.buffer));
+      yield Buffer.from(item.buffer);
     }
-    await writeStreamChunk(gzip, padBlock(size));
+    yield padBlock(size);
   }
-  await writeStreamChunk(gzip, Buffer.alloc(BLOCK_SIZE * 2, 0));
-  gzip.end();
-  await done;
-  return fs.statSync(outPath).size;
+  yield Buffer.alloc(BLOCK_SIZE * 2, 0);
 }
 
 /**

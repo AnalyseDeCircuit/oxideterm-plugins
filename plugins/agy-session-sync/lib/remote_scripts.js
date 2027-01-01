@@ -857,29 +857,6 @@ def _remap_raw_summary(blob, new_proj="outside-of-project", drop_ws=True):
     except Exception:
         return blob
 
-def _merge_proto_cache(proto_path, cid, raw_summary):
-    if not raw_summary:
-        return False
-    cur = _pb_parse(open(proto_path, "rb").read()) if os.path.isfile(proto_path) and os.path.getsize(proto_path) > 0 else []
-    kept = []
-    for fn, wt, val, raw in cur:
-        if fn == 1 and wt == 2:
-            try:
-                sub = _pb_parse(val)
-                if any(sf == 1 and sw == 2 and sv.decode("utf-8", "replace").lower() == cid for sf, sw, sv, _ in sub):
-                    continue
-            except Exception:
-                pass
-        kept.append((fn, wt, val, raw))
-    ent = _pb_enc_bytes(1, cid.encode("utf-8")) + _pb_enc_bytes(2, raw_summary)
-    kept.append((1, 2, ent, None))
-    os.makedirs(os.path.dirname(proto_path), exist_ok=True)
-    tmp = f"{proto_path}.agy_tmp_{os.getpid()}"
-    with open(tmp, "wb") as f:
-        f.write(_pb_build(kept))
-    os.replace(tmp, proto_path)
-    return True
-
 def _verify_sqlite_db(db_path, expected_cid):
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     try:
@@ -1006,7 +983,6 @@ def main():
                 brain_bytes += sz
 
     warnings, ws_files, seen_real = [], [], set()
-    ws_bytes = 0
     if inc_ws and os.path.isdir(brain_dir):
         if not allowed_roots:
             warnings.append("远端未配置授权工作区根目录（remoteAllowedWorkspaceRoots），已拒绝读取历史工具路径。")
@@ -1031,14 +1007,17 @@ def main():
                 used_names[bn] = cnt + 1
                 arc = f"workspace_docs/{bn}" if cnt == 0 else f"workspace_docs/{os.path.splitext(bn)[0]}_{cnt}{os.path.splitext(bn)[1]}"
                 ws_files.append((real, arc, raw_p, sz))
-                ws_bytes += sz
 
-    total_files = 3 + (1 if raw_summary else 0) + (1 if os.path.isfile(ann_path) else 0) + len(brain_files) + len(ws_files)
-    total_bytes = db_size + brain_bytes + ws_bytes
-    if total_files > max_files:
-        raise RuntimeError(f"原生会话文件总数（{total_files}）超过上限（{max_files}），已停止。")
-    if total_bytes > max_total_bytes:
-        raise RuntimeError(f"原生会话总大小（{total_bytes/1048576:.1f} MB）超过上限（{max_total_mb} MB），已停止。")
+    summary_bytes = json.dumps(summary_row or {}, ensure_ascii=False, indent=2).encode("utf-8")
+    payload = [("conversation.db", db_size), ("summary_row.json", len(summary_bytes))]
+    if raw_summary:
+        payload.append(("summary_raw.bin", len(raw_summary)))
+    if os.path.isfile(ann_path):
+        payload.append(("annotation.pbtxt", os.path.getsize(ann_path)))
+    payload.extend((arc, size) for _, arc, size in brain_files)
+    payload.extend((arc, size) for _, arc, _, size in ws_files)
+    if len(payload) + 1 > max_files:
+        raise RuntimeError("原生会话文件总数超过上限。")
 
     manifest = {
         "ok": True,
@@ -1049,7 +1028,7 @@ def main():
         "db_size": db_size,
         "brain_file_count": len(brain_files),
         "brain_size": brain_bytes,
-        "total_bytes": total_bytes,
+        "file_count": len(payload) + 1,
         "doc_count": len(ws_files),
         "docs": [{"arc": a, "origin": o, "size": s} for _, a, o, s in ws_files],
         "has_summary": summary_row is not None,
@@ -1058,7 +1037,24 @@ def main():
         "warnings": warnings,
     }
 
+    def encode_manifest():
+        payload[0] = ("conversation.db", manifest["db_size"])
+        listing = [{"arc": "native_manifest.json", "size": 0}]
+        listing.extend({"arc": arc, "size": size} for arc, size in payload)
+        manifest["file_list"] = listing
+        total = sum(size for _, size in payload)
+        while True:
+            manifest["total_bytes"] = total + listing[0]["size"]
+            data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+            if len(data) == listing[0]["size"]:
+                break
+            listing[0]["size"] = len(data)
+        if any(f["size"] > max_file_bytes for f in listing) or manifest["total_bytes"] > max_total_bytes:
+            raise RuntimeError("原生会话文件超出单文件或总大小上限。")
+        return data
+
     if dry_run:
+        encode_manifest()
         sys.stdout.write(json.dumps(manifest, ensure_ascii=False))
         return
 
@@ -1076,29 +1072,36 @@ def main():
         manifest["db_size"] = os.path.getsize(db_snap)
 
         mf_path = os.path.join(tmp_dir, "native_manifest.json")
-        with open(mf_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, ensure_ascii=False, indent=2)
+        with open(mf_path, "wb") as f:
+            f.write(encode_manifest())
         sr_path = os.path.join(tmp_dir, "summary_row.json")
-        with open(sr_path, "w", encoding="utf-8") as f:
-            json.dump(summary_row or {}, f, ensure_ascii=False, indent=2)
+        with open(sr_path, "wb") as f:
+            f.write(summary_bytes)
         raw_path = os.path.join(tmp_dir, "summary_raw.bin")
         if raw_summary:
             with open(raw_path, "wb") as f:
                 f.write(raw_summary)
 
         gz_path = os.path.join(tmp_dir, "bundle.tar.gz")
+        sizes = {entry["arc"]: entry["size"] for entry in manifest["file_list"]}
+        def checked_file(info):
+            if not info.isfile() or sizes.pop(info.name, None) != info.size:
+                raise RuntimeError("文件在打包期间发生变化，请重新预检。")
+            return info
         with tarfile.open(gz_path, mode="w:gz") as tf:
-            tf.add(mf_path, arcname="native_manifest.json")
-            tf.add(db_snap, arcname="conversation.db")
-            tf.add(sr_path, arcname="summary_row.json")
+            tf.add(mf_path, arcname="native_manifest.json", filter=checked_file)
+            tf.add(db_snap, arcname="conversation.db", filter=checked_file)
+            tf.add(sr_path, arcname="summary_row.json", filter=checked_file)
             if raw_summary:
-                tf.add(raw_path, arcname="summary_raw.bin")
-            if os.path.isfile(ann_path):
-                tf.add(ann_path, arcname="annotation.pbtxt")
+                tf.add(raw_path, arcname="summary_raw.bin", filter=checked_file)
+            if manifest["has_annotation"]:
+                tf.add(ann_path, arcname="annotation.pbtxt", filter=checked_file)
             for real, arc, _ in brain_files:
-                tf.add(real, arcname=arc)
+                tf.add(real, arcname=arc, filter=checked_file)
             for real, arc, _, _ in ws_files:
-                tf.add(real, arcname=arc)
+                tf.add(real, arcname=arc, filter=checked_file)
+        if sizes:
+            raise RuntimeError("打包清单不完整，请重新预检。")
 
         with open(gz_path, "rb") as f:
             while True:
@@ -1117,641 +1120,14 @@ except Exception as e:
     raise SystemExit(1)
 `;
 
+// Ship exactly the same writer for online and offline recovery on both hosts.
+const writerSource = require("node:fs").readFileSync(require("node:path").join(__dirname, "native_apply.py"), "utf8");
 const REMOTE_IMPORT_NATIVE_PY =
-  "import base64, datetime as dt, fcntl, glob, hashlib, json, sqlite3, subprocess, sys, tempfile, uuid\n" +
+  "import base64, datetime as dt, hashlib, json, sqlite3, sys, tempfile, uuid\nfrom pathlib import Path\n" +
   REMOTE_COMMON_HELPERS +
   REMOTE_NATIVE_PB_HELPERS +
+  "WRITER = " + JSON.stringify(writerSource) + "\n" +
   String.raw`
-def _sha256_file(p):
-    if not p or not os.path.isfile(p):
-        return ""
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        while True:
-            b = f.read(65536)
-            if not b:
-                break
-            h.update(b)
-    return h.hexdigest()
-
-def _fsync_file(p):
-    try:
-        with open(p, "r+b") as f:
-            os.fsync(f.fileno())
-    except OSError:
-        pass
-
-def _fsync_dir(p):
-    try:
-        fd = os.open(os.path.dirname(p) or ".", os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
-
-def _write_json_atomic(p, obj):
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = f"{p}.agy_tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}"
-    data = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, p)
-    _fsync_dir(p)
-
-def _copy_file_atomic(src, dst):
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    tmp = f"{dst}.agy_tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}"
-    try:
-        shutil.copy2(src, tmp)
-        _fsync_file(tmp)
-        os.replace(tmp, dst)
-        _fsync_dir(dst)
-    except Exception:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        raise
-
-def is_remote_agy_running(root):
-    daemon_dir = os.path.join(root, "daemon")
-    if os.path.isdir(daemon_dir):
-        for p in glob.glob(os.path.join(daemon_dir, "*.json")):
-            try:
-                d = json.load(open(p, encoding="utf-8"))
-                pid = int(d.get("pid") or 0)
-                if pid > 0 and os.path.exists(f"/proc/{pid}"):
-                    return True, f"daemon {os.path.basename(p)} 正在运行"
-            except Exception:
-                pass
-    try:
-        out = subprocess.check_output(["ps", "-eo", "comm=,args="], text=True, stderr=subprocess.DEVNULL, timeout=4)
-        for line in out.splitlines():
-            low = line.lower()
-            if "language_server" in low or "agy-hub" in low:
-                return True, "检测到远端 language_server / agy-hub 正在运行"
-    except Exception:
-        return True, "无法确认远端后台进程已退出，为安全起见仅暂存"
-    return False, ""
-
-def acquire_remote_lock(root):
-    # Held continuously for the entire check -> backup -> commit/rollback critical section;
-    # kernel releases flock automatically if the process is SIGKILLed.
-    os.makedirs(root, exist_ok=True)
-    lp = os.path.join(root, ".agy_session_sync.lock")
-    fd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(fd)
-        return None
-    return fd
-
-def check_remote_files_exclusive(paths):
-    existing = [p for p in paths if p and os.path.isfile(p)]
-    if not existing:
-        return True, ""
-    my_pid = str(os.getpid())
-    targets = {os.path.realpath(p): p for p in existing}
-    if os.path.isdir("/proc"):
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit() or pid == my_pid:
-                continue
-            fdd = f"/proc/{pid}/fd"
-            if not os.path.isdir(fdd):
-                continue
-            try:
-                for fn in os.listdir(fdd):
-                    try:
-                        t = os.path.realpath(os.readlink(os.path.join(fdd, fn)))
-                        if t in targets:
-                            return False, f"目标文件被 pid={pid} 持有：{targets[t]}"
-                    except OSError:
-                        pass
-            except OSError:
-                pass
-    held = []
-    try:
-        for p in existing:
-            f = open(p, "r+b")
-            held.append(f)
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True, ""
-    except OSError:
-        return False, "远端数据库文件仍被其他进程锁定"
-    finally:
-        for f in held:
-            try:
-                f.close()
-            except OSError:
-                pass
-
-def _remote_target_snapshot(root, cid):
-    conv_dst = os.path.join(root, "conversations", f"{cid}.db")
-    ann_dst = os.path.join(root, "annotations", f"{cid}.pbtxt")
-    sum_db = os.path.join(root, "conversation_summaries.db")
-    sum_sha = ""
-    if os.path.isfile(sum_db):
-        try:
-            con = sqlite3.connect(f"file:{sum_db}?mode=ro", uri=True, timeout=3)
-            try:
-                row = con.execute("SELECT title, step_count, project_id, last_modified_time FROM conversation_summaries WHERE conversation_id = ?", (cid,)).fetchone()
-                if row:
-                    sum_sha = hashlib.sha256(json.dumps(list(row), ensure_ascii=False).encode("utf-8")).hexdigest()
-            finally:
-                con.close()
-        except Exception:
-            sum_sha = "unreadable"
-    return {
-        "db_existed": os.path.isfile(conv_dst),
-        "db_sha256": _sha256_file(conv_dst),
-        "wal_sha256": _sha256_file(conv_dst + "-wal"),
-        "shm_sha256": _sha256_file(conv_dst + "-shm"),
-        "ann_sha256": _sha256_file(ann_dst),
-        "sum_row_sha256": sum_sha,
-    }
-
-def _find_remote_incomplete_journals(root):
-    broot = os.path.join(root, "sync_backups")
-    if not os.path.isdir(broot):
-        return []
-    bad = []
-    for name in sorted(os.listdir(broot)):
-        jp = os.path.join(broot, name, "journal.json")
-        if not os.path.isfile(jp):
-            continue
-        try:
-            j = json.load(open(jp, encoding="utf-8"))
-            if j.get("status") in ("in_progress", "rollback_failed"):
-                bad.append((jp, j.get("status")))
-        except Exception:
-            bad.append((jp, "corrupt"))
-    return bad
-
-def _rollback_remote_journal(journal, journal_path):
-    ok = True
-    missing = []
-    errors = []
-    for e in reversed(journal.get("entries", [])):
-        touched = e.get("state") in ("intent", "done") or bool(e.get("applied"))
-        if not touched:
-            continue
-        dst = e["dst"]
-        try:
-            if e.get("existed"):
-                bak = e.get("backup", "")
-                if not bak or not os.path.isfile(bak):
-                    ok = False
-                    missing.append(dst)
-                    errors.append(f"缺少备份：{dst}")
-                    continue
-                if e.get("orig_sha256") and _sha256_file(bak) != e["orig_sha256"]:
-                    ok = False
-                    missing.append(dst)
-                    errors.append(f"备份校验和不匹配：{dst}")
-                    continue
-                _copy_file_atomic(bak, dst)
-            elif os.path.isfile(dst):
-                os.remove(dst)
-                _fsync_dir(dst)
-            e["state"] = "rolled_back"
-            e["applied"] = False
-            _write_json_atomic(journal_path, journal)
-        except Exception as exc:
-            ok = False
-            errors.append(f"{os.path.basename(dst)}: {exc}")
-    journal["status"] = "rolled_back" if ok else "rollback_failed"
-    journal["missing_backups"] = missing
-    journal["rollback_errors"] = errors
-    _write_json_atomic(journal_path, journal)
-    return ok, missing, errors
-
-def write_remote_apply_script(stage_dir, cid):
-    py_path = os.path.join(stage_dir, f"apply_native_{cid[:8]}.py")
-    code = r'''import base64, datetime as dt, fcntl, glob, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, uuid
-
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-REQUIRED_TABLES = {"trajectory_meta", "steps", "gen_metadata", "executor_metadata", "trajectory_metadata_blob"}
-
-def sha256_file(p):
-    if not p or not os.path.isfile(p):
-        return ""
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        while True:
-            b = f.read(65536)
-            if not b:
-                break
-            h.update(b)
-    return h.hexdigest()
-
-def fsync_file(p):
-    try:
-        with open(p, "r+b") as f:
-            os.fsync(f.fileno())
-    except OSError:
-        pass
-
-def fsync_dir(p):
-    try:
-        fd = os.open(os.path.dirname(p) or ".", os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
-
-def write_json_atomic(p, obj):
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = f"{p}.agy_tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}"
-    with open(tmp, "wb") as f:
-        f.write(json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8"))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, p)
-    fsync_dir(p)
-
-def copy_file_atomic(src, dst):
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    tmp = f"{dst}.agy_tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}"
-    try:
-        shutil.copy2(src, tmp)
-        fsync_file(tmp)
-        os.replace(tmp, dst)
-        fsync_dir(dst)
-    except Exception:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        raise
-
-def acquire_lock(root):
-    os.makedirs(root, exist_ok=True)
-    lp = os.path.join(root, ".agy_session_sync.lock")
-    fd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(fd)
-        raise RuntimeError("另一项原生迁移或回滚正在进行")
-    return fd
-
-def check_stopped(root):
-    dd = os.path.join(root, "daemon")
-    if os.path.isdir(dd):
-        for p in glob.glob(os.path.join(dd, "*.json")):
-            try:
-                pid = int(json.load(open(p, encoding="utf-8")).get("pid") or 0)
-                if pid > 0 and os.path.exists(f"/proc/{pid}"):
-                    return False, f"daemon {os.path.basename(p)} 仍在运行"
-            except Exception:
-                pass
-    try:
-        out = subprocess.check_output(["ps", "-eo", "args="], text=True, stderr=subprocess.DEVNULL, timeout=4)
-        for line in out.splitlines():
-            if "language_server" in line.lower() or "agy-hub" in line.lower():
-                return False, "language_server / agy-hub 仍在运行"
-    except Exception:
-        return False, "无法确认远端后台进程已退出"
-    return True, ""
-
-def check_files_exclusive(paths):
-    existing = [p for p in paths if p and os.path.isfile(p)]
-    if not existing:
-        return True, ""
-    my_pid = str(os.getpid())
-    targets = {os.path.realpath(p): p for p in existing}
-    if os.path.isdir("/proc"):
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit() or pid == my_pid:
-                continue
-            fdd = f"/proc/{pid}/fd"
-            if not os.path.isdir(fdd):
-                continue
-            try:
-                for fn in os.listdir(fdd):
-                    try:
-                        t = os.path.realpath(os.readlink(os.path.join(fdd, fn)))
-                        if t in targets:
-                            return False, f"目标文件被 pid={pid} 持有：{targets[t]}"
-                    except OSError:
-                        pass
-            except OSError:
-                pass
-    held = []
-    try:
-        for p in existing:
-            f = open(p, "r+b")
-            held.append(f)
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True, ""
-    except OSError:
-        return False, "目标文件仍被锁定"
-    finally:
-        for f in held:
-            try:
-                f.close()
-            except OSError:
-                pass
-
-def target_snapshot(root, cid):
-    conv_dst = os.path.join(root, "conversations", f"{cid}.db")
-    ann_dst = os.path.join(root, "annotations", f"{cid}.pbtxt")
-    sum_db = os.path.join(root, "conversation_summaries.db")
-    sum_sha = ""
-    if os.path.isfile(sum_db):
-        try:
-            con = sqlite3.connect(f"file:{sum_db}?mode=ro", uri=True, timeout=3)
-            try:
-                row = con.execute("SELECT title, step_count, project_id, last_modified_time FROM conversation_summaries WHERE conversation_id = ?", (cid,)).fetchone()
-                if row:
-                    sum_sha = hashlib.sha256(json.dumps(list(row), ensure_ascii=False).encode("utf-8")).hexdigest()
-            finally:
-                con.close()
-        except Exception:
-            sum_sha = "unreadable"
-    return {
-        "db_existed": os.path.isfile(conv_dst),
-        "db_sha256": sha256_file(conv_dst),
-        "wal_sha256": sha256_file(conv_dst + "-wal"),
-        "shm_sha256": sha256_file(conv_dst + "-shm"),
-        "ann_sha256": sha256_file(ann_dst),
-        "sum_row_sha256": sum_sha,
-    }
-
-def verify_db(db_path, expected_cid):
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
-    try:
-        ic = con.execute("PRAGMA integrity_check").fetchone()
-        if not ic or str(ic[0]).lower() != "ok":
-            raise RuntimeError("PRAGMA integrity_check 未通过")
-        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if not REQUIRED_TABLES.issubset(tables):
-            raise RuntimeError("缺少必要表")
-        row = con.execute("SELECT cascade_id FROM trajectory_meta LIMIT 1").fetchone()
-        if not row or str(row[0]).strip().lower() != expected_cid:
-            raise RuntimeError("cascade_id 不一致")
-    finally:
-        con.close()
-
-def rollback_locked(jp, root):
-    ok_s, rsn_s = check_stopped(root)
-    if not ok_s:
-        raise RuntimeError(f"拒绝回滚：{rsn_s}")
-    j = json.load(open(jp, encoding="utf-8"))
-    excl_ok, excl_rsn = check_files_exclusive([e.get("dst") for e in j.get("entries", []) if e.get("dst")])
-    if not excl_ok:
-        raise RuntimeError(f"拒绝回滚：{excl_rsn}")
-    ok = True
-    missing = []
-    errors = []
-    for e in reversed(j.get("entries", [])):
-        touched = e.get("state") in ("intent", "done") or bool(e.get("applied"))
-        if not touched:
-            continue
-        dst = e["dst"]
-        try:
-            if e.get("existed"):
-                bak = e.get("backup", "")
-                if not bak or not os.path.isfile(bak):
-                    ok = False
-                    missing.append(dst)
-                    errors.append(f"缺少备份：{dst}")
-                    continue
-                if e.get("orig_sha256") and sha256_file(bak) != e["orig_sha256"]:
-                    ok = False
-                    missing.append(dst)
-                    errors.append(f"备份校验和不匹配：{dst}")
-                    continue
-                copy_file_atomic(bak, dst)
-            elif os.path.isfile(dst):
-                os.remove(dst)
-                fsync_dir(dst)
-            e["state"] = "rolled_back"
-            e["applied"] = False
-            write_json_atomic(jp, j)
-        except Exception as exc:
-            ok = False
-            errors.append(f"{os.path.basename(dst)}: {exc}")
-    j["status"] = "rolled_back" if ok else "rollback_failed"
-    j["missing_backups"] = missing
-    j["rollback_errors"] = errors
-    write_json_atomic(jp, j)
-    return ok, missing, errors
-
-def main():
-    stage = os.path.dirname(os.path.abspath(__file__))
-    root = os.environ.get("AGY_ROOT_OVERRIDE") or os.path.expanduser("~/.gemini/antigravity")
-    confirm_changed = "--confirm-target-changed" in sys.argv
-    lock_fd = acquire_lock(root)
-    try:
-        if len(sys.argv) >= 3 and sys.argv[1] == "--rollback":
-            ok, missing, errors = rollback_locked(sys.argv[2], root)
-            if not ok:
-                print(f"回滚失败：缺失备份={missing} 错误={errors}")
-            sys.exit(0 if ok else 1)
-
-        mf = json.load(open(os.path.join(stage, "native_manifest.json"), encoding="utf-8"))
-        cid = str(mf.get("conversation_id") or "").strip().lower()
-        if not UUID_RE.match(cid):
-            raise RuntimeError("非法会话 ID")
-        ok, reason = check_stopped(root)
-        if not ok:
-            print(f"拒绝执行：{reason}")
-            sys.exit(2)
-
-        broot = os.path.join(root, "sync_backups")
-        if os.path.isdir(broot):
-            for name in sorted(os.listdir(broot)):
-                jp = os.path.join(broot, name, "journal.json")
-                if not os.path.isfile(jp):
-                    continue
-                try:
-                    oj = json.load(open(jp, encoding="utf-8"))
-                    if oj.get("status") in ("in_progress", "rollback_failed"):
-                        print(f"拒绝执行：存在未完成迁移 {jp}，请先 --rollback")
-                        sys.exit(2)
-                except Exception:
-                    print(f"拒绝执行：无法读取恢复日志 {jp}")
-                    sys.exit(2)
-
-        ss_path = os.path.join(stage, "stage_state.json")
-        if os.path.isfile(ss_path):
-            st_snap = json.load(open(ss_path, encoding="utf-8")).get("staged_target_snapshot")
-            if st_snap and target_snapshot(root, cid) != st_snap and not confirm_changed:
-                print("拒绝执行：目标会话在暂存后已变化；确认后附加 --confirm-target-changed")
-                sys.exit(3)
-
-        db_src = os.path.join(stage, "conversation_patched.db")
-        if not os.path.isfile(db_src):
-            db_src = os.path.join(stage, "conversation.db")
-        verify_db(db_src, cid)
-        conv_dst = os.path.join(root, "conversations", f"{cid}.db")
-        sum_db = os.path.join(root, "conversation_summaries.db")
-        proto_dst = os.path.join(root, "agyhub_summaries_proto.pb")
-        excl_ok, excl_rsn = check_files_exclusive([conv_dst, conv_dst + "-wal", conv_dst + "-shm", sum_db, sum_db + "-wal", sum_db + "-shm", proto_dst])
-        if not excl_ok:
-            print(f"拒绝执行：{excl_rsn}")
-            sys.exit(2)
-
-        bak = os.path.join(root, "sync_backups", f"{cid[:8]}_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}")
-        os.makedirs(bak, exist_ok=True)
-        jp = os.path.join(bak, "journal.json")
-        j = {"version": 2, "status": "in_progress", "conversation_id": cid, "entries": []}
-        def rec(dst, rel):
-            ex = os.path.isfile(dst)
-            bp = ""
-            osha = ""
-            if ex:
-                osha = sha256_file(dst)
-                bp = os.path.join(bak, rel)
-                os.makedirs(os.path.dirname(bp), exist_ok=True)
-                shutil.copy2(dst, bp)
-                fsync_file(bp)
-                if sha256_file(bp) != osha:
-                    raise RuntimeError(f"备份校验失败：{dst}")
-            e = {"dst": dst, "backup": bp, "existed": ex, "orig_sha256": osha, "state": "pending", "applied": False}
-            j["entries"].append(e)
-            return e
-        e_wal = rec(conv_dst + "-wal", os.path.join("sidecars", f"{cid}.wal.bak"))
-        e_shm = rec(conv_dst + "-shm", os.path.join("sidecars", f"{cid}.shm.bak"))
-        e_db = rec(conv_dst, f"{cid}.db")
-        ann_src = os.path.join(stage, "annotation.pbtxt")
-        ann_dst = os.path.join(root, "annotations", f"{cid}.pbtxt")
-        e_ann = rec(ann_dst, f"{cid}.pbtxt") if os.path.isfile(ann_src) else None
-        b_src = os.path.join(stage, "brain")
-        b_dst = os.path.join(root, "brain", cid)
-        b_items = []
-        if os.path.isdir(b_src):
-            for r, _, fns in os.walk(b_src):
-                for fn in sorted(fns):
-                    sp = os.path.join(r, fn)
-                    rel = os.path.relpath(sp, b_src)
-                    dp = os.path.join(b_dst, rel)
-                    b_items.append((sp, dp, rec(dp, os.path.join("brain", rel))))
-        s_json = os.path.join(stage, "summary_effective.json")
-        e_sum = rec(sum_db, "conversation_summaries.db") if os.path.isfile(sum_db) and os.path.isfile(s_json) else None
-        p_src = os.path.join(stage, "summary_effective.pb")
-        e_proto = rec(proto_dst, "agyhub_summaries_proto.pb") if os.path.isfile(p_src) else None
-        write_json_atomic(jp, j)
-
-        def mark_intent(e, label):
-            ok_s, rsn_s = check_stopped(root)
-            if not ok_s:
-                raise RuntimeError(f"目标客户端重启（{label}）：{rsn_s}")
-            e["state"] = "intent"
-            e["applied"] = True
-            write_json_atomic(jp, j)
-
-        def mark_done(e):
-            e["state"] = "done"
-            write_json_atomic(jp, j)
-
-        try:
-            mark_intent(e_db, "replace_db")
-            copy_file_atomic(db_src, conv_dst)
-            mark_done(e_db)
-            for se in (e_wal, e_shm):
-                if se["existed"] and os.path.isfile(se["dst"]):
-                    mark_intent(se, "remove_wal_shm")
-                    os.remove(se["dst"])
-                    fsync_dir(se["dst"])
-                    mark_done(se)
-            if e_ann is not None:
-                mark_intent(e_ann, "copy_ann")
-                copy_file_atomic(ann_src, ann_dst)
-                mark_done(e_ann)
-            for sp, dp, e in b_items:
-                mark_intent(e, "copy_brain")
-                copy_file_atomic(sp, dp)
-                mark_done(e)
-            if e_sum is not None:
-                sd = json.load(open(s_json, encoding="utf-8"))
-                row = dict(sd.get("row") or {})
-                if sd.get("raw_summary_b64"):
-                    row["raw_summary"] = base64.b64decode(sd["raw_summary_b64"])
-                mark_intent(e_sum, "upsert_summary")
-                con = sqlite3.connect(sum_db, timeout=5)
-                try:
-                    con.execute("BEGIN EXCLUSIVE")
-                    cols = [r[1] for r in con.execute("PRAGMA table_info(conversation_summaries)").fetchall()]
-                    uc = [c for c in cols if c in row]
-                    ph = ",".join("?" for _ in uc)
-                    upd = ",".join(f"{c}=excluded.{c}" for c in uc if c != "conversation_id")
-                    con.execute(f"INSERT INTO conversation_summaries ({','.join(uc)}) VALUES ({ph}) ON CONFLICT(conversation_id) DO UPDATE SET {upd}", [row[c] for c in uc])
-                    con.commit()
-                finally:
-                    con.close()
-                mark_done(e_sum)
-            if e_proto is not None:
-                def rv(buf, i):
-                    s = 0; v = 0
-                    while True:
-                        b = buf[i]; i += 1; v |= (b & 0x7f) << s
-                        if not (b & 0x80): return v, i
-                        s += 7
-                def ev(v):
-                    o = bytearray()
-                    while True:
-                        b = v & 0x7f; v >>= 7
-                        if v: o.append(b | 0x80)
-                        else: o.append(b); return bytes(o)
-                def pf(buf):
-                    i = 0; n = len(buf); out = []
-                    while i < n:
-                        st = i; t, i = rv(buf, i); fn, wt = t >> 3, t & 7
-                        if wt == 0: _, i = rv(buf, i)
-                        elif wt == 1: i += 8
-                        elif wt == 2: ln, i = rv(buf, i); v = buf[i:i+ln]; i += ln; out.append((fn, wt, v, buf[st:i])); continue
-                        elif wt == 5: i += 4
-                        out.append((fn, wt, b"", buf[st:i]))
-                    return out
-                new_rs = open(p_src, "rb").read()
-                cur = pf(open(proto_dst, "rb").read()) if os.path.isfile(proto_dst) else []
-                kept = [raw for fn, wt, v, raw in cur if not (fn == 1 and wt == 2 and any(sf == 1 and sw == 2 and sv.decode("utf-8", "replace").lower() == cid for sf, sw, sv, _ in pf(v)))]
-                cidb = cid.encode("utf-8")
-                ent = ev((1 << 3) | 2) + ev(len(cidb)) + cidb + ev((2 << 3) | 2) + ev(len(new_rs)) + new_rs
-                kept.append(ev((1 << 3) | 2) + ev(len(ent)) + ent)
-                mark_intent(e_proto, "merge_proto")
-                tmp = proto_dst + f".agy_tmp_{os.getpid()}"
-                with open(tmp, "wb") as f:
-                    f.write(b"".join(kept))
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, proto_dst)
-                fsync_dir(proto_dst)
-                mark_done(e_proto)
-            j["status"] = "committed"
-            write_json_atomic(jp, j)
-            print(f"OK: {cid} committed")
-        except Exception as exc:
-            ok_s, _ = check_stopped(root)
-            if not ok_s:
-                print(f"应用中断（客户端已重启，暂不自动覆盖；退出后执行 --rollback {jp}）：{exc}")
-                sys.exit(2)
-            ok, missing, _ = rollback_locked(jp, root)
-            raise RuntimeError(f"应用失败并已{'回滚' if ok else f'回滚失败（缺失备份={missing}）'}: {exc}")
-    finally:
-        try:
-            os.close(lock_fd)
-        except OSError:
-            pass
-
-if __name__ == "__main__":
-    main()
-'''
-    with open(py_path, "w", encoding="utf-8") as f:
-        f.write(code)
-    return py_path
-
 def main():
     tmp_dir = tempfile.mkdtemp(prefix="agy_nat_imp_")
     try:
@@ -1912,197 +1288,23 @@ def main():
             with open(os.path.join(stage_dir, "summary_effective.pb"), "wb") as f:
                 f.write(effective_raw)
 
-        _write_json_atomic(os.path.join(stage_dir, "stage_state.json"), {
-            "conversation_id": cid,
-            "target_key": str(params.get("target_key") or "remote"),
-            "staged_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "staged_target_snapshot": _remote_target_snapshot(root, cid),
-        })
-        apply_py = write_remote_apply_script(stage_dir, cid)
-
-        def stage_only_resp(reason, ls_alive=True):
-            print(json.dumps({
-                "ok": True,
-                "mode": "native",
-                "staged_only": True,
-                "committed": False,
-                "stage_reason": reason,
-                "remote_conversation_id": cid,
-                "remote_title": effective_title,
-                "title_prefix": title_prefix,
-                "step_count": step_count,
-                "brain_files_staged": len(brain_rels),
-                "brain_files_copied": 0,
-                "workspace_docs_copied": ws_copied,
-                "stage_dir": stage_dir,
-                "apply_script": apply_py,
-                "remote_dir": os.path.join(root, "imported_sessions", id8),
-                "backup_dir": "",
-                "remapped_project": remapped,
-                "ls_alive": ls_alive,
-                "extracted_files": extracted,
-            }, ensure_ascii=False))
-
-        lock_fd = acquire_remote_lock(root)
-        if lock_fd is None:
-            stage_only_resp("远端另一项原生迁移或回滚正在进行，已仅暂存")
-            return
-
-        try:
-            incomplete = _find_remote_incomplete_journals(root)
-            if incomplete:
-                stage_only_resp(f"远端存在未完成的原生迁移（{incomplete[0][1]}），请先执行回滚恢复后再导入")
-                return
-
-            running, run_reason = is_remote_agy_running(root)
-            proto_path = os.path.join(root, "agyhub_summaries_proto.pb")
-            if running:
-                stage_only_resp(run_reason or "远端客户端或后台服务仍在运行，已仅暂存", ls_alive=True)
-                return
-
-            excl_ok, excl_rsn = check_remote_files_exclusive([conv_dst, conv_dst + "-wal", conv_dst + "-shm", sum_db, sum_db + "-wal", sum_db + "-shm", proto_path])
-            if not excl_ok:
-                stage_only_resp(excl_rsn or "远端数据库文件仍被占用，已仅暂存", ls_alive=False)
-                return
-
-            # Exclusive commit with write-ahead durable journal (P1 + P2).
-            backup_dir = os.path.join(root, "sync_backups", f"{id8}_{ts}_{nonce}")
-            os.makedirs(backup_dir, exist_ok=True)
-            journal_path = os.path.join(backup_dir, "journal.json")
-            journal = {"version": 2, "status": "in_progress", "conversation_id": cid, "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "entries": []}
-
-            def rec_bak(dst, rel, is_sqlite=False):
-                ex = os.path.isfile(dst)
-                bp = ""
-                osha = ""
-                if ex:
-                    bp = os.path.join(backup_dir, rel)
-                    os.makedirs(os.path.dirname(bp), exist_ok=True)
-                    if is_sqlite:
-                        c1 = sqlite3.connect(f"file:{dst}?mode=ro", uri=True, timeout=5)
-                        c2 = sqlite3.connect(bp)
-                        try:
-                            c1.backup(c2)
-                        finally:
-                            c2.close()
-                            c1.close()
-                        _fsync_file(bp)
-                        osha = _sha256_file(bp)
-                    else:
-                        osha = _sha256_file(dst)
-                        shutil.copy2(dst, bp)
-                        _fsync_file(bp)
-                        if _sha256_file(bp) != osha:
-                            raise RuntimeError(f"远端备份校验失败：{dst}")
-                e = {"dst": dst, "backup": bp, "existed": ex, "orig_sha256": osha, "state": "pending", "applied": False}
-                journal["entries"].append(e)
-                return e
-
-            e_wal = rec_bak(conv_dst + "-wal", os.path.join("sidecars", f"{cid}.wal.bak"))
-            e_shm = rec_bak(conv_dst + "-shm", os.path.join("sidecars", f"{cid}.shm.bak"))
-            e_db = rec_bak(conv_dst, f"{cid}.db", is_sqlite=True)
-            ann_dst = os.path.join(root, "annotations", f"{cid}.pbtxt")
-            e_ann = rec_bak(ann_dst, f"{cid}.pbtxt") if has_ann else None
-            b_dst = os.path.join(root, "brain", cid)
-            b_items = []
-            for rel in brain_rels:
-                dp = os.path.join(b_dst, rel)
-                b_items.append((os.path.join(staged_brain, rel), dp, rec_bak(dp, os.path.join("brain", rel))))
-            e_sum = rec_bak(sum_db, "conversation_summaries.db", is_sqlite=True) if os.path.isfile(sum_db) else None
-            e_proto = rec_bak(proto_path, "agyhub_summaries_proto.pb") if effective_raw else None
-            _write_json_atomic(journal_path, journal)
-
-            def mark_intent(e, label):
-                r_now, r_rsn = is_remote_agy_running(root)
-                if r_now:
-                    raise RuntimeError(f"远端客户端重启（{label}）：{r_rsn}")
-                e["state"] = "intent"
-                e["applied"] = True
-                _write_json_atomic(journal_path, journal)
-
-            def mark_done(e):
-                e["state"] = "done"
-                _write_json_atomic(journal_path, journal)
-
-            try:
-                mark_intent(e_db, "replace_db")
-                _copy_file_atomic(staged_patched_db, conv_dst)
-                mark_done(e_db)
-                for se in (e_wal, e_shm):
-                    if se["existed"] and os.path.isfile(se["dst"]):
-                        mark_intent(se, "remove_wal_shm")
-                        os.remove(se["dst"])
-                        _fsync_dir(se["dst"])
-                        mark_done(se)
-                if e_ann is not None:
-                    mark_intent(e_ann, "copy_ann")
-                    _copy_file_atomic(staged_ann, ann_dst)
-                    mark_done(e_ann)
-                for sp, dp, e in b_items:
-                    mark_intent(e, "copy_brain")
-                    _copy_file_atomic(sp, dp)
-                    mark_done(e)
-                if e_sum is not None:
-                    mark_intent(e_sum, "upsert_summary")
-                    con = sqlite3.connect(sum_db, timeout=5)
-                    try:
-                        con.execute("BEGIN EXCLUSIVE")
-                        cols = [r[1] for r in con.execute("PRAGMA table_info(conversation_summaries)").fetchall()]
-                        row_data = dict(effective_row)
-                        if effective_raw and "raw_summary" in cols:
-                            row_data["raw_summary"] = effective_raw
-                        use_cols = [c for c in cols if c in row_data and row_data[c] is not None]
-                        ph = ",".join("?" for _ in use_cols)
-                        upd = ",".join(f"{c}=excluded.{c}" for c in use_cols if c != "conversation_id")
-                        con.execute(
-                            f"INSERT INTO conversation_summaries ({','.join(use_cols)}) VALUES ({ph}) "
-                            f"ON CONFLICT(conversation_id) DO UPDATE SET {upd}",
-                            [row_data[c] for c in use_cols],
-                        )
-                        con.commit()
-                    finally:
-                        con.close()
-                    mark_done(e_sum)
-                proto_updated = False
-                if e_proto is not None:
-                    mark_intent(e_proto, "merge_proto")
-                    proto_updated = _merge_proto_cache(proto_path, cid, effective_raw)
-                    mark_done(e_proto)
-                journal["status"] = "committed"
-                _write_json_atomic(journal_path, journal)
-                print(json.dumps({
-                    "ok": True,
-                    "mode": "native",
-                    "staged_only": False,
-                    "committed": True,
-                    "remote_conversation_id": cid,
-                    "remote_title": effective_title,
-                    "title_prefix": title_prefix,
-                    "step_count": step_count,
-                    "brain_files_staged": len(brain_rels),
-                    "brain_files_copied": len(brain_rels),
-                    "workspace_docs_copied": ws_copied,
-                    "stage_dir": stage_dir,
-                    "apply_script": apply_py,
-                    "remote_dir": os.path.join(root, "imported_sessions", id8),
-                    "backup_dir": backup_dir,
-                    "remapped_project": remapped,
-                    "proto_updated": proto_updated,
-                    "ls_alive": False,
-                    "extracted_files": extracted,
-                }, ensure_ascii=False))
-            except Exception as inner_err:
-                r_now, _ = is_remote_agy_running(root)
-                if r_now:
-                    raise RuntimeError(f"远端写入中断且目标客户端已重启，未自动覆盖。请退出后执行 python3 {apply_py} --rollback {journal_path}")
-                rb_ok, missing, _ = _rollback_remote_journal(journal, journal_path)
-                rb_msg = "自动完整回滚" if rb_ok else f"回滚未完全成功（缺失备份={missing}）"
-                raise RuntimeError(f"远端写入失败并已{rb_msg}：{_sanitize_msg(inner_err)}")
-        finally:
-            try:
-                os.close(lock_fd)
-            except OSError:
-                pass
+        apply_py = Path(stage_dir) / f"apply_native_{id8}.py"
+        apply_py.write_text(WRITER, encoding="utf-8")
+        writer = {"__name__": "native_apply"}
+        exec(compile(WRITER, "<native_apply>", "exec"), writer)
+        result = writer["stage_import"](Path(root).resolve(), Path(stage_dir).resolve(), cid,
+                                        allow_overwrite, str(params.get("target_key") or "remote"))
+        print(json.dumps({
+            "ok": True, "mode": "native", **result,
+            "remote_conversation_id": cid, "remote_title": effective_title,
+            "title_prefix": title_prefix, "step_count": step_count,
+            "brain_files_staged": len(brain_rels),
+            "brain_files_copied": len(brain_rels) if result["committed"] else 0,
+            "workspace_docs_copied": ws_copied,
+            "stage_dir": stage_dir, "apply_script": str(apply_py),
+            "remote_dir": os.path.join(root, "imported_sessions", id8),
+            "remapped_project": remapped, "extracted_files": extracted,
+        }, ensure_ascii=False))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

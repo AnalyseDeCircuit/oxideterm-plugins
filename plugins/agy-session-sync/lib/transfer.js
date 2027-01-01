@@ -25,6 +25,7 @@ const {
   applyTitlePrefix,
   backupSqliteFile,
   checkNativeSqliteSupport,
+  requireNativeWriter,
   importNativeConversationPackage,
   readLocalSummaryExport,
   verifyConversationDb,
@@ -356,7 +357,7 @@ async function sendConversationRemote(conv, host, opts = {}, settings = {}, log 
   if (!res) {
     throw new Error(`远端导入无输出（exit ${code}）：${sanitizeErrorMessage(stderr.toString("utf8"))}`);
   }
-  if (!res.ok) {
+  if (code !== 0 || !res.ok) {
     throw new Error(sanitizeErrorMessage(res.error || stderr.toString("utf8") || "未知远端错误"));
   }
   recordMapping({
@@ -776,23 +777,23 @@ async function buildNativeBundleFile(conv, opts = {}) {
       size: f.size,
     }));
 
-    const totalFiles = 3 + (rawBuf.length > 0 ? 1 : 0) + (fs.existsSync(annPath) ? 1 : 0) + brainEntries.length + wsEntries.length;
-    const totalBytes = dbSnapSize + brainBytes + (wsCollected.totalBytes || 0);
-    if (totalFiles > maxFiles) {
-      throw new Error(`原生会话文件总数（${totalFiles}）超过上限（${maxFiles}），已停止。`);
-    }
-    if (totalBytes > maxTotalBytes) {
-      throw new Error(`原生会话总大小（${formatBytes(totalBytes)}）超过上限（${maxTotalMb} MB），已停止。`);
-    }
+    const entries = [
+      { arcname: "conversation.db", filePath: dbSnap, size: dbSnapSize },
+      { arcname: "summary_row.json", buffer: Buffer.from(JSON.stringify(row || {}, null, 2)) },
+    ];
+    if (rawBuf.length) entries.push({ arcname: "summary_raw.bin", buffer: rawBuf });
+    const hasAnnotation = fs.existsSync(annPath);
+    if (hasAnnotation) entries.push({ arcname: "annotation.pbtxt", filePath: annPath, size: fs.statSync(annPath).size });
+    entries.push(...brainEntries, ...wsEntries);
+    const fileList = [
+      { arc: "native_manifest.json", size: 0 },
+      ...entries.map((entry) => ({ arc: entry.arcname, size: entry.buffer?.length ?? entry.size })),
+    ];
+    if (fileList.length > maxFiles) throw new Error(`原生会话文件总数超过上限（${maxFiles}），已停止。`);
+    const payloadBytes = fileList.reduce((total, file) => total + file.size, 0);
 
     const titlePrefix = opts.addPrefix ? String(opts.prefixText || "[迁入]").trim() || "[迁入]" : "";
     const baseTitle = String(row?.title || conv.title || cid);
-    const fileList = [
-      { arc: "conversation.db", size: dbSnapSize },
-      ...brainEntries.map((b) => ({ arc: b.arcname, size: b.size })),
-      ...wsEntries.map((w) => ({ arc: w.arcname, size: w.size })),
-    ];
-
     const manifest = {
       ok: true,
       mode: "native",
@@ -805,25 +806,27 @@ async function buildNativeBundleFile(conv, opts = {}) {
       brain_file_count: brainEntries.length,
       brain_size: brainBytes,
       doc_count: wsEntries.length,
-      total_bytes: totalBytes,
-      file_count: totalFiles,
+      total_bytes: payloadBytes,
+      file_count: fileList.length,
       file_list: fileList,
       docs: wsEntries.map((w) => ({ arc: w.arcname, origin: w.label, size: w.size })),
       has_summary: row !== null,
       has_raw_summary: rawBuf.length > 0,
-      has_annotation: fs.existsSync(annPath),
+      has_annotation: hasAnnotation,
       warnings: wsCollected.warnings,
     };
 
-    const entries = [
-      { arcname: "native_manifest.json", buffer: Buffer.from(JSON.stringify(manifest, null, 2), "utf8") },
-      { arcname: "conversation.db", filePath: dbSnap },
-      { arcname: "summary_row.json", buffer: Buffer.from(JSON.stringify(row || {}, null, 2), "utf8") },
-    ];
-    if (rawBuf.length > 0) entries.push({ arcname: "summary_raw.bin", buffer: rawBuf });
-    if (fs.existsSync(annPath)) entries.push({ arcname: "annotation.pbtxt", filePath: annPath });
-    for (const be of brainEntries) entries.push({ arcname: be.arcname, filePath: be.filePath });
-    for (const we of wsEntries) entries.push({ arcname: we.arcname, filePath: we.filePath });
+    // Only the digit counts of the two sizes can change the manifest's length.
+    let metadata = Buffer.from(JSON.stringify(manifest, null, 2));
+    while (fileList[0].size !== metadata.length) {
+      fileList[0].size = metadata.length;
+      manifest.total_bytes = payloadBytes + metadata.length;
+      metadata = Buffer.from(JSON.stringify(manifest, null, 2));
+    }
+    const oversized = fileList.find((file) => file.size > maxFileBytes);
+    if (oversized) throw new Error(`原生文件 ${oversized.arc} 超过单文件上限（${maxFileMb} MB）。`);
+    if (manifest.total_bytes > maxTotalBytes) throw new Error(`原生会话总大小超过上限（${maxTotalMb} MB），已停止。`);
+    entries.unshift({ arcname: fileList[0].arc, buffer: metadata });
 
     const gzPath = path.join(tmpDir, "native_bundle.tar.gz");
     const bundleSize = await writeTarGzFile(gzPath, entries);
@@ -886,7 +889,7 @@ async function sendNativeConversationRemote(conv, host, opts = {}, settings = {}
     if (!res) {
       throw new Error(`远端原生导入无输出（exit ${code}）：${sanitizeErrorMessage(stderr.toString("utf8"))}`);
     }
-    if (!res.ok) {
+    if (code !== 0 || !res.ok) {
       throw new Error(sanitizeErrorMessage(res.error || stderr.toString("utf8") || "未知远端错误"));
     }
     if (res.committed) {
@@ -935,6 +938,7 @@ async function dryRunPullNativeRemote(remoteConv, host, opts = {}, settings = {}
 async function pullNativeConversationRemote(remoteConv, host, opts = {}, settings = {}, log = () => {}, onProgress = () => {}, extra = {}) {
   const cap = checkNativeSqliteSupport();
   if (!cap.supported) throw new Error(cap.reason);
+  await requireNativeWriter(extra.signal);
 
   const rid = assertSafeConvId(remoteConv.id);
   const targetKey = makeTargetKey(host);
@@ -977,6 +981,7 @@ async function pullNativeConversationRemote(remoteConv, host, opts = {}, setting
     const pullPrefix = opts.pullAddNativePrefix ? String(opts.prefixText || "[迁入]").trim() || "[迁入]" : "";
     const res = await importNativeConversationPackage(extDir, {
       expectedConvId: rid,
+      signal: extra.signal,
       targetKey,
       remapUnknownProject: true,
       titlePrefix: pullPrefix,

@@ -23,17 +23,15 @@ const {
   sanitizeErrorMessage,
 } = require("../lib/config");
 const { parseLoopbackAddress } = require("../lib/antigravity");
-const { buildSshArgs, runProcessWithOutput, runRemotePython } = require("../lib/ssh");
+const { buildRemotePythonCommand, buildSshArgs, runProcessWithOutput, runRemotePython } = require("../lib/ssh");
 const { TarBuilder, safeExtractTar, safeExtractTarGzFile, writeTarGzFile } = require("../lib/tar");
 const {
-  acquireMigrationLock,
   applyTitlePrefix,
   backupSqliteFile,
   checkNativeSqliteSupport,
   encodeVarint,
   findIncompleteJournals,
   importNativeConversationPackage,
-  mergeAgyhubSummariesProto,
   parsePbFields,
   patchAnnotationTitle,
   patchRawSummaryTitle,
@@ -43,10 +41,11 @@ const {
   verifyConversationDb,
 } = require("../lib/native_db");
 const { collectArtifactsAndDocs, extractUserText, parseTranscriptMarkdown, unquoteJsonStr } = require("../lib/transcript");
-const { buildConversationBundle, commitPendingHandover } = require("../lib/transfer");
+const { buildConversationBundle, buildNativeBundleFile, commitPendingHandover } = require("../lib/transfer");
 const remoteScripts = require("../lib/remote_scripts");
 const { buildSidebarSchema, buildTabSchema } = require("../lib/ui");
 
+const python = process.platform === "win32" ? "python" : "python3";
 const UUID_A = "11111111-2222-3333-4444-555555555555";
 const UUID_B = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
@@ -334,21 +333,25 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     sumDb.exec("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, project_id TEXT, workspace_uris TEXT, app_data_dir TEXT, last_modified_time TEXT, last_user_input_time TEXT, raw_summary BLOB);");
     sumDb.prepare("INSERT INTO conversation_summaries(conversation_id, title, project_id) VALUES (?, 'ORIGINAL', 'local-proj')").run(UUID_A);
     sumDb.close();
-    mergeAgyhubSummariesProto(path.join(agyRoot, "agyhub_summaries_proto.pb"), UUID_B, mkBytes(1, "Other"));
+    const proto = path.join(agyRoot, "agyhub_summaries_proto.pb");
+    const previous = mkBytes(1, Buffer.concat([mkBytes(1, UUID_B), mkBytes(2, mkBytes(1, "Other"))]));
+    fs.writeFileSync(proto, previous);
 
     // 2. Reject existing ID without allowOverwrite
     await assert.rejects(
-      () => importNativeConversationPackage(pkgDir, { agyRoot, expectedConvId: UUID_A, allowOverwrite: false, checkRunningFn: () => ({ running: false, reason: "" }) }),
+      () => importNativeConversationPackage(pkgDir, { agyRoot, expectedConvId: UUID_A, allowOverwrite: false }),
       /已存在相同会话 ID/,
     );
 
     // 3. When target client is running, stage ONLY — live annotation, brain, summaries untouched!
+    const daemon = path.join(agyRoot, "daemon", "hub_test.json");
+    fs.mkdirSync(path.dirname(daemon));
+    fs.writeFileSync(daemon, JSON.stringify({ pid: process.pid }));
     const staged = await importNativeConversationPackage(pkgDir, {
       agyRoot,
       expectedConvId: UUID_A,
       allowOverwrite: true,
       titlePrefix: "[迁入]",
-      checkRunningFn: () => ({ running: true, reason: "simulated running" }),
     });
     assert.equal(staged.staged_only, true);
     assert.equal(staged.committed, false);
@@ -356,16 +359,15 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8"), 'title:"ORIGINAL"\n');
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "orig-note");
 
-    // 4. When stopped and commit fails mid-way, automatic rollback restores ALL original files!
+    fs.unlinkSync(daemon);
+    // A malformed proto forces a real failure after the summary upsert.
+    fs.writeFileSync(proto, Buffer.from([7]));
     await assert.rejects(
       () => importNativeConversationPackage(pkgDir, {
         agyRoot,
         expectedConvId: UUID_A,
         allowOverwrite: true,
         titlePrefix: "[迁入]",
-        failAtStep: "after_summary",
-        checkRunningFn: () => ({ running: false, reason: "" }),
-        checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
       }),
       /自动完整回滚/,
     );
@@ -375,17 +377,18 @@ test("native import stages only when running, enforces ID/overwrite/integrity, a
     assert.equal(rbChk.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_A).title, "ORIGINAL");
     rbChk.close();
 
+    assert.deepEqual(fs.readFileSync(proto), Buffer.from([7]));
+    fs.writeFileSync(proto, previous);
     // 5. Clean commit succeeds and updates title/project/proto
     const ok = await importNativeConversationPackage(pkgDir, {
       agyRoot,
       expectedConvId: UUID_A,
       allowOverwrite: true,
       titlePrefix: "[迁入]",
-      checkRunningFn: () => ({ running: false, reason: "" }),
-      checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
     });
     assert.equal(ok.committed, true);
     assert.equal(ok.staged_only, false);
+    assert.ok(fs.readFileSync(proto).includes(previous));
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8").includes('title:"[迁入] Title"'), true);
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "new-note");
   } finally {
@@ -415,43 +418,43 @@ test("P1 real SIGKILL crash recovery and missing-backup failure detection", asyn
     fs.mkdirSync(path.join(agyRoot, "annotations"), { recursive: true });
     fs.mkdirSync(path.join(agyRoot, "brain", UUID_A), { recursive: true });
     const origDb = createValidConvDb(path.join(agyRoot, "conversations", `${UUID_A}.db`), UUID_A);
-    fs.writeFileSync(`${origDb}-wal`, "WAL-SENTINEL", "utf8");
-    fs.writeFileSync(`${origDb}-shm`, "SHM-SENTINEL", "utf8");
     fs.writeFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), 'title:"ORIGINAL"\n', "utf8");
     fs.writeFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "orig-note", "utf8");
     const sumDb = new DatabaseSync(path.join(agyRoot, "conversation_summaries.db"));
+    sumDb.exec("PRAGMA journal_mode=WAL");
     sumDb.exec("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, project_id TEXT, workspace_uris TEXT, app_data_dir TEXT, last_modified_time TEXT, last_user_input_time TEXT, raw_summary BLOB);");
     sumDb.prepare("INSERT INTO conversation_summaries(conversation_id, title, step_count) VALUES (?, 'ORIGINAL', 1)").run(UUID_A);
     sumDb.close();
 
-    // Real hard-kill child process right after conversation.db is replaced and before summary update!
-    const crashScript = `
-      const { importNativeConversationPackage } = require(${JSON.stringify(path.resolve(__dirname, "../lib/native_db.js"))});
-      importNativeConversationPackage(${JSON.stringify(pkgDir)}, {
-        agyRoot: ${JSON.stringify(agyRoot)},
-        expectedConvId: ${JSON.stringify(UUID_A)},
-        allowOverwrite: true,
-        checkRunningFn: () => ({ running: false, reason: "" }),
-        checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
-        onAfterStep: (step) => {
-          if (step === "after_brain") {
-            process.kill(process.pid, "SIGKILL");
-          }
-        },
-      });
-    `;
-    const child = spawn(process.execPath, ["-e", crashScript], { stdio: "ignore", windowsHide: true });
-    const exitInfo = await new Promise((res) => child.once("exit", (code, signal) => res({ code, signal })));
-    assert.ok(exitInfo.signal === "SIGKILL" || exitInfo.code !== 0, "Child must be hard-killed");
-
-    // Verify DB, WAL/SHM deletion, annotation, and brain were already mutated on disk
-    // while summary is still ORIGINAL and journal recorded durable intent/done states!
-    assert.equal(fs.existsSync(`${origDb}-wal`), false);
-    assert.equal(fs.existsSync(`${origDb}-shm`), false);
+    const staged = await importNativeConversationPackage(pkgDir, {
+      agyRoot, expectedConvId: UUID_A, allowOverwrite: true, stageOnly: true,
+    });
+    // Stop a real writer after the WAL commit but before the journal's done marker.
+    const crash = [
+      "import os, runpy, signal, sys",
+      "from pathlib import Path",
+      "mod = runpy.run_path(sys.argv[1])",
+      "original = mod['upsert_summary']",
+      "def interrupt(*args):",
+      "    original(*args)",
+      "    import subprocess",
+      "    probe = 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1],timeout=0); db.execute(\\\"BEGIN IMMEDIATE\\\")'",
+      "    for name in ('conversations/'+sys.argv[3]+'.db','conversation_summaries.db'):",
+      "        result = subprocess.run([sys.executable,'-c',probe,str(Path(sys.argv[2])/name)],capture_output=True)",
+      "        assert b'database is locked' in result.stderr, result.stderr",
+      "    os.kill(os.getpid(), signal.SIGKILL) if os.name != 'nt' else os._exit(47)",
+      "mod['apply'].__globals__['upsert_summary'] = interrupt",
+      "mod['apply'](Path(sys.argv[2]).resolve(), Path(sys.argv[1]).parent.resolve(), sys.argv[3])",
+    ].join("\n");
+    const child = spawn(python, ["-I", "-X", "utf8", "-c", crash, staged.reapply_py, agyRoot, UUID_A], {
+      stdio: ["ignore", "ignore", "inherit"], windowsHide: true,
+    });
+    const exitInfo = await new Promise((res, rej) => child.once("error", rej).once("exit", (code, signal) => res({code, signal})));
+    assert.ok(exitInfo.signal === "SIGKILL" || exitInfo.code === 47);
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8"), 'title:"NewTitle"\n');
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "new-note-after-crash");
     const midSum = new DatabaseSync(path.join(agyRoot, "conversation_summaries.db"), { readOnly: true });
-    assert.equal(midSum.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_A).title, "ORIGINAL");
+    assert.equal(midSum.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_A).title, "NewTitle");
     midSum.close();
     const midDb = new DatabaseSync(origDb, { readOnly: true });
     assert.equal(midDb.prepare("SELECT COUNT(*) AS c FROM steps").get().c, 2);
@@ -466,27 +469,22 @@ test("P1 real SIGKILL crash recovery and missing-backup failure detection", asyn
       agyRoot,
       expectedConvId: UUID_A,
       allowOverwrite: true,
-      checkRunningFn: () => ({ running: false, reason: "" }),
-      checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
     });
     assert.equal(blocked.staged_only, true);
     assert.ok(blocked.stage_reason.includes("未完成"));
 
-    // Recover from a fresh call (also reclaims dead-PID lockfile!) and verify full restoration.
-    const rec = recoverJournal(incomplete[0].journalPath, {
-      agyRoot,
-      checkRunningFn: () => ({ running: false, reason: "" }),
-    });
+    // Another conversation may have been saved since the crash.
+    const other = new DatabaseSync(path.join(agyRoot, "conversation_summaries.db"));
+    other.prepare("INSERT INTO conversation_summaries(conversation_id, title) VALUES (?, 'NEWER')").run(UUID_B);
+    other.close();
+    const rec = await recoverJournal(incomplete[0].journalPath, { agyRoot });
     assert.equal(rec.ok, true);
     assert.equal(rec.status, "rolled_back");
-    // Verify WAL/SHM/annotation/brain/summary BEFORE opening restoredDb in SQLite WAL mode
-    // (opening a WAL-mode DB recreates the -shm memory-mapped index file automatically).
-    assert.equal(fs.readFileSync(`${origDb}-wal`, "utf8"), "WAL-SENTINEL");
-    assert.equal(fs.readFileSync(`${origDb}-shm`, "utf8"), "SHM-SENTINEL");
     assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8"), 'title:"ORIGINAL"\n');
     assert.equal(fs.readFileSync(path.join(agyRoot, "brain", UUID_A, "n.md"), "utf8"), "orig-note");
     const restoredSum = new DatabaseSync(path.join(agyRoot, "conversation_summaries.db"), { readOnly: true });
     assert.equal(restoredSum.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_A).title, "ORIGINAL");
+    assert.equal(restoredSum.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(UUID_B).title, "NEWER");
     restoredSum.close();
     const restoredDb = new DatabaseSync(origDb, { readOnly: true });
     assert.equal(restoredDb.prepare("SELECT COUNT(*) AS c FROM steps").get().c, 1);
@@ -502,7 +500,7 @@ test("P1 real SIGKILL crash recovery and missing-backup failure detection", asyn
       conversation_id: UUID_A,
       entries: [{ dst: origDb, backup: path.join(path.dirname(j2Path), "gone.db"), existed: true, orig_sha256: "deadbeef", state: "intent", applied: true }],
     }), "utf8");
-    assert.throws(() => recoverJournal(j2Path, { agyRoot, checkRunningFn: () => ({ running: false, reason: "" }) }), /缺失或损坏/);
+    await assert.rejects(recoverJournal(j2Path, { agyRoot }), /缺失或损坏/);
     assert.equal(JSON.parse(fs.readFileSync(j2Path, "utf8")).status, "rollback_failed");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -533,40 +531,52 @@ test("P2 concurrency lock, mid-flight client restart, rollback-while-running, an
     sumDb.prepare("INSERT INTO conversation_summaries(conversation_id, title, step_count) VALUES (?, 'OLD', 1)").run(UUID_A);
     sumDb.close();
 
-    // 1. Concurrent importer blocked by live lockfile.
-    const lock = acquireMigrationLock(agyRoot, "other_live_import");
-    assert.ok(lock);
-    const concurrent = await importNativeConversationPackage(pkgDir, {
-      agyRoot,
-      expectedConvId: UUID_A,
-      allowOverwrite: true,
-      checkRunningFn: () => ({ running: false, reason: "" }),
-      checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
+    // A second process must not enter while a migration is active.
+    const held = await importNativeConversationPackage(pkgDir, {
+      agyRoot, expectedConvId: UUID_A, allowOverwrite: true, stageOnly: true,
     });
-    assert.equal(concurrent.staged_only, true);
-    assert.ok(concurrent.stage_reason.includes("另一项原生迁移"));
-    lock.release();
-
-    // 2. Client restarts right after pre-check (before replace_db mutation).
-    let calls = 0;
-    await assert.rejects(
-      () => importNativeConversationPackage(pkgDir, {
-        agyRoot,
-        expectedConvId: UUID_A,
-        allowOverwrite: true,
-        checkRunningFn: () => {
-          calls += 1;
-          return calls === 1 ? { running: false, reason: "" } : { running: true, reason: "simulated restart" };
-        },
-        checkExclusiveFn: () => ({ exclusive: true, blockedPath: "", reason: "" }),
-      }),
-      /已重新启动/,
-    );
-    assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), "utf8"), 'title:"OLD"\n');
-    // Clean up incomplete journal from simulated restart before offline check.
+    const env = { ...process.env, AGY_ROOT_OVERRIDE: agyRoot, PYTHONUTF8: "1" };
+    const lockCheck = [
+      "import runpy, subprocess, sys",
+      "from pathlib import Path",
+      "mod=runpy.run_path(sys.argv[1])",
+      "with mod['migration_lock'](Path(sys.argv[2])):",
+      "    assert subprocess.run([sys.executable, sys.argv[1]]).returncode == 2",
+    ].join("\n");
+    execFileSync(python, ["-c", lockCheck, held.reapply_py, agyRoot], { env, stdio: "pipe" });
+    // A concurrent SQLite writer is also a hard stop, independently of the plugin lock.
+    const busyDb = new DatabaseSync(path.join(agyRoot, "conversation_summaries.db"));
+    busyDb.exec("BEGIN IMMEDIATE");
+    try {
+      const refused = await importNativeConversationPackage(pkgDir, {
+        agyRoot, expectedConvId: UUID_A, allowOverwrite: true,
+      });
+      assert.equal(refused.staged_only, true);
+    } finally {
+      busyDb.close();
+    }
+    assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", UUID_A + ".pbtxt"), "utf8"), 'title:"OLD"\n');
+    // Simulate a daemon restart between preflight and the first mutation.
+    const restart = [
+      "import os, json, runpy, sys",
+      "from pathlib import Path",
+      "mod=runpy.run_path(sys.argv[1])",
+      "root=Path(sys.argv[2]).resolve()",
+      "daemon=root/'daemon'/'hub_restart.json'",
+      "write=mod['write_json_atomic']",
+      "def start(path, data):",
+      "    write(path, data)",
+      "    daemon.write_text(json.dumps({'pid':os.getpid()}))",
+      "mod['apply'].__globals__['write_json_atomic']=start",
+      "try: mod['apply'](root, Path(sys.argv[1]).parent.resolve(),sys.argv[3])",
+      "except RuntimeError as e: assert '已重新启动' in str(e), str(e)",
+      "else: raise AssertionError('unexpected commit')",
+      "finally: daemon.unlink()",
+    ].join("\n");
+    execFileSync(python, ["-c", restart, held.reapply_py, agyRoot, UUID_A], { env });
     const inc = findIncompleteJournals(agyRoot);
     assert.equal(inc.length, 1);
-    recoverJournal(inc[0].journalPath, { agyRoot, checkRunningFn: () => ({ running: false, reason: "" }) });
+    await recoverJournal(inc[0].journalPath, { agyRoot });
 
     // 3. Offline script refuses --rollback while daemon PID is alive (exit 2)!
     const staged = await importNativeConversationPackage(pkgDir, {
@@ -580,7 +590,7 @@ test("P2 concurrency lock, mid-flight client restart, rollback-while-running, an
     const dummyJ = path.join(tmp, "j.json");
     fs.writeFileSync(dummyJ, JSON.stringify({ status: "in_progress", entries: [] }), "utf8");
     assert.throws(
-      () => execFileSync("python", [staged.reapply_py, "--rollback", dummyJ], {
+      () => execFileSync(python, [staged.reapply_py, "--rollback", dummyJ], {
         env: { ...process.env, AGY_ROOT_OVERRIDE: agyRoot },
         windowsHide: true,
         stdio: "pipe",
@@ -589,33 +599,26 @@ test("P2 concurrency lock, mid-flight client restart, rollback-while-running, an
     );
     fs.unlinkSync(fakeDaemon);
 
-    // 4. Offline script detects target changed since staging (P3 snapshot check):
-    //    Verify both CLI refusal while Antigravity is running (exit 2) and snapshot diff directly.
+    // Unchanged target (including the summary row) must not require a forced confirmation.
+    execFileSync(python, [staged.reapply_py], { env, stdio: "pipe" });
+    assert.throws(() => execFileSync(python, [staged.reapply_py, "--confirm-target-changed"],
+      { env, stdio: "pipe" }), (err) => err.status === 3);
+    assert.equal(fs.readFileSync(path.join(agyRoot, "annotations", UUID_A + ".pbtxt"), "utf8"), 'title:"NEW"\n');
+    const changed = await importNativeConversationPackage(pkgDir, {
+      agyRoot, expectedConvId: UUID_A, allowOverwrite: true, stageOnly: true,
+    });
     fs.writeFileSync(path.join(agyRoot, "annotations", `${UUID_A}.pbtxt`), 'title:"MODIFIED_AFTER_STAGE"\n', "utf8");
-    const snapCheckPy = [
-      "import importlib.util, json, os, sys",
-      "spec = importlib.util.spec_from_file_location('oa', sys.argv[1])",
-      "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)",
-      "st = json.load(open(sys.argv[2], encoding='utf-8'))['staged_target_snapshot']",
-      "cur = mod.compute_target_snapshot(sys.argv[3], sys.argv[4])",
-      "print(json.dumps({'changed': st != cur, 'staged': st['ann_sha256'], 'cur': cur['ann_sha256']}))",
-    ].join("\n");
-    const snapOut = JSON.parse(
-      execFileSync("python", ["-c", snapCheckPy, staged.reapply_py, path.join(staged.stage_dir, "stage_state.json"), agyRoot, UUID_A], {
-        encoding: "utf8",
-        windowsHide: true,
-      }),
-    );
-    assert.equal(snapOut.changed, true);
-    assert.notEqual(snapOut.staged, snapOut.cur);
-    assert.throws(
-      () => execFileSync("python", [staged.reapply_py], {
-        env: { ...process.env, AGY_ROOT_OVERRIDE: agyRoot },
-        windowsHide: true,
-        stdio: "pipe",
-      }),
-      (err) => err.status === 2 || err.status === 3,
-    );
+    assert.throws(() => execFileSync(python, [changed.reapply_py], { env, stdio: "pipe" }), (err) => err.status === 3);
+
+    const fresh = path.join(tmp, "fresh");
+    const dst = path.join(fresh, "conversations", UUID_A + ".db");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    const unapproved = await importNativeConversationPackage(pkgDir, { agyRoot: fresh, stageOnly: true });
+    createValidConvDb(dst, UUID_A);
+    assert.throws(() => execFileSync(python, [unapproved.reapply_py, "--confirm-target-changed"], {
+      env: { ...env, AGY_ROOT_OVERRIDE: fresh }, stdio: "pipe",
+    }), (err) => err.status === 3);
+    assert.equal(fs.existsSync(path.join(fresh, "annotations", UUID_A + ".pbtxt")), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -719,11 +722,64 @@ test("cancellation aborts SSH runner immediately and cleans temp file", async ()
   }
 });
 
+test("native stream sends a frozen manifest and binary payload through a constant SSH command", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agy_frames_"));
+  const home = os.homedir;
+  let pack;
+  try {
+    const { DatabaseSync } = require("node:sqlite");
+    os.homedir = () => tmp;
+    const root = path.join(tmp, ".gemini", "antigravity");
+    for (const dir of ["conversations", "annotations"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+    createValidConvDb(path.join(root, "conversations", UUID_A + ".db"), UUID_A);
+    fs.writeFileSync(path.join(root, "annotations", UUID_A + ".pbtxt"), 'title:"本机"');
+    const db = new DatabaseSync(path.join(root, "conversation_summaries.db"));
+    db.exec("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, raw_summary BLOB)");
+    db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)").run(UUID_A, "本机", Buffer.from([10, 1, 65]));
+    db.close();
+    pack = await buildNativeBundleFile({ id: UUID_A });
+    const archive = fs.readFileSync(pack.gzPath);
+    const dest = path.join(tmp, "unpacked");
+    const extracted = safeExtractTar(archive, dest, { gzip: true });
+    assert.deepEqual(extracted.saved.sort(), ["annotation.pbtxt", "conversation.db", "native_manifest.json", "summary_raw.bin", "summary_row.json"]);
+    assert.equal(pack.manifest.total_bytes, extracted.totalBytes);
+    assert.deepEqual(pack.manifest.file_list.map((item) => item.arc).sort(), extracted.saved);
+    for (const item of pack.manifest.file_list) assert.equal(item.size, fs.statSync(path.join(dest, item.arc)).size);
+
+    const remoteHome = path.join(tmp, "remote");
+    fs.mkdirSync(remoteHome);
+    const env = { ...process.env, HOME: remoteHome, USERPROFILE: remoteHome };
+    const invoke = (script, params, data = Buffer.alloc(0)) => {
+      const { command, prefix } = buildRemotePythonCommand(script, params);
+      assert.ok(command.length < 1024);
+      const bootstrap = /^python3 -I -X utf8 -c "([^"]+)"$/.exec(command)[1];
+      return execFileSync(python, ["-I", "-X", "utf8", "-c", bootstrap], {
+        input: Buffer.concat([prefix, data]), env, stdio: "pipe",
+      });
+    };
+    const result = JSON.parse(invoke(remoteScripts.REMOTE_IMPORT_NATIVE_PY, {
+      expected_id: UUID_A, target_key: "临时".repeat(20000),
+    }, archive));
+    assert.equal(result.committed, true);
+    const returned = invoke(remoteScripts.REMOTE_PULL_NATIVE_PY, { remote_id: UUID_A });
+    const back = path.join(tmp, "returned");
+    const received = safeExtractTar(returned, back, { gzip: true });
+    const manifest = JSON.parse(fs.readFileSync(path.join(back, "native_manifest.json")));
+    assert.equal(manifest.total_bytes, received.totalBytes);
+    assert.equal(verifyConversationDb(path.join(back, "conversation.db"), UUID_A).stepCount, 1);
+    assert.equal(fs.readFileSync(path.join(back, "annotation.pbtxt"), "utf8"), 'title:"本机"');
+  } finally {
+    os.homedir = home;
+    if (pack) fs.rmSync(pack.tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("all 6 remote Python scripts compile cleanly", () => {
   const scripts = Object.entries(remoteScripts);
   assert.equal(scripts.length, 6);
   for (const [name, src] of scripts) {
-    execFileSync("python", ["-c", "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')", name], {
+    execFileSync(python, ["-X", "utf8", "-c", "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')", name], {
       input: src,
       encoding: "utf8",
       windowsHide: true,
@@ -813,13 +869,20 @@ test("UI schemas stay strictly inside OxideTerm v2.6.0 whitelist across all stat
   assert.ok(JSON.stringify(panel).includes("[状态未知]"));
 });
 
-test("process plugin JSONL handshake and unknown online status handling", async () => {
+test("process plugin JSONL handshake and unknown online status handling", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agy_handshake_"));
   const child = spawn(process.execPath, [path.resolve(__dirname, "../bin/plugin.js")], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, HOME: home, USERPROFILE: home },
     windowsHide: true,
   });
   const frames = [];
   const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  t.after(() => {
+    rl.close();
+    if (child.exitCode === null) child.kill();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
   rl.on("line", (line) => frames.push(JSON.parse(line)));
   const send = (obj) => child.stdin.write(`${JSON.stringify(obj)}\n`);
   const waitFor = async (pred, timeoutMs = 4000) => {
@@ -839,7 +902,7 @@ test("process plugin JSONL handshake and unknown online status handling", async 
       requestId: "act-1",
       kind: {
         type: "activate",
-        manifest: { id: "com.agy.session-sync", name: "AGY", version: "1.4.0" },
+        manifest: require("../plugin.json"),
         permissions: { capabilities: ["ui.write", "connections.read", "sessions.read"], allowedHostApis: ["connections.getSaved", "sessions.getActiveNodes"] },
       },
     },
@@ -849,14 +912,14 @@ test("process plugin JSONL handshake and unknown online status handling", async 
   const actNodesReq = await waitFor((f) => f.payload?.type === "callHostApi" && f.payload?.method === "getActiveNodes");
   send({
     protocolVersion: 1,
-    requestId: actNodesReq.requestId,
-    payload: { requestId: actNodesReq.requestId, result: { status: "ok", value: [{ nodeId: "n1", sessionId: "s1", connectionState: "connected" }] } },
+    requestId: actNodesReq.payload.requestId,
+    payload: { requestId: actNodesReq.payload.requestId, result: { status: "ok", value: [{ nodeId: "n1", sessionId: "s1", connectionState: "connected" }] } },
   });
   const savedReq = await waitFor((f) => f.payload?.type === "callHostApi" && f.payload?.method === "getSaved");
   send({
     protocolVersion: 1,
-    requestId: savedReq.requestId,
-    payload: { requestId: savedReq.requestId, result: { status: "ok", value: [{ id: "sv1", name: "Box", host: "10.0.0.5", username: "u", port: 22 }] } },
+    requestId: savedReq.payload.requestId,
+    payload: { requestId: savedReq.payload.requestId, result: { status: "ok", value: [{ id: "sv1", name: "Box", host: "example.invalid", username: "u", port: 22 }] } },
   });
 
   const actResp = await waitFor((f) => f.requestId === "act-1" && f.payload?.result);
@@ -866,41 +929,34 @@ test("process plugin JSONL handshake and unknown online status handling", async 
   const tabJson = JSON.stringify(tabFrame);
   assert.ok(tabJson.includes("[状态未知]"));
   // P4: send button MUST be disabled until user clicks preview and freezes the package.
-  const findBtn = (node, id) => {
+  const findControl = (node, id) => {
     if (!node || typeof node !== "object") return null;
-    if (node.kind === "button" && node.id === id) return node;
+    if (node.id === id) return node;
     for (const v of Object.values(node)) {
       if (Array.isArray(v)) {
         for (const item of v) {
-          const hit = findBtn(item, id);
+          const hit = findControl(item, id);
           if (hit) return hit;
         }
       } else if (v && typeof v === "object") {
-        const hit = findBtn(v, id);
+        const hit = findControl(v, id);
         if (hit) return hit;
       }
     }
     return null;
   };
-  assert.equal(findBtn(tabFrame.payload.registration.metadata.schema, "btn_send_conv").disabled, true);
+  assert.equal(findControl(tabFrame.payload.registration.metadata.schema, "btn_send_conv").disabled, true);
 
-  // P3: switching view clears any overwrite consent cleanly.
+  // History exercises view changes without starting an SSH transfer.
   const beforeLen = frames.length;
   send({
     protocolVersion: 1,
-    requestId: "ev-ow",
-    payload: { requestId: "ev-ow", kind: { type: "sendEvent", event: { name: "ui.event", payload: { controlId: "opt_allow_overwrite", type: "change", value: true } } } },
-  });
-  await waitFor((f) => f.requestId === "ev-ow" && f.payload?.result);
-  send({
-    protocolVersion: 1,
     requestId: "ev-view",
-    payload: { requestId: "ev-view", kind: { type: "sendEvent", event: { name: "ui.event", payload: { controlId: "active_view", type: "change", value: "pull" } } } },
+    payload: { requestId: "ev-view", kind: { type: "sendEvent", event: { name: "ui.event", payload: { controlId: "active_view", type: "change", value: "history" } } } },
   });
   await waitFor((f) => f.requestId === "ev-view" && f.payload?.result);
-  const pullTab = frames.slice(beforeLen).reverse().find((f) => f.payload?.type === "registerContribution" && f.payload?.registration?.kind === "tab");
-  assert.ok(pullTab);
-  void findBtn;
+  const historyTab = frames.slice(beforeLen).reverse().find((f) => f.payload?.type === "registerContribution" && f.payload?.registration?.kind === "tab");
+  assert.equal(findControl(historyTab.payload.registration.metadata.schema, "active_view").value, "history");
 
   send({ protocolVersion: 1, requestId: "hp-1", payload: { requestId: "hp-1", kind: { type: "health" } } });
   const hpResp = await waitFor((f) => f.requestId === "hp-1" && f.payload?.result);
@@ -908,5 +964,4 @@ test("process plugin JSONL handshake and unknown online status handling", async 
 
   send({ protocolVersion: 1, requestId: "kill-1", payload: { requestId: "kill-1", kind: { type: "deactivate" } } });
   await new Promise((res) => child.once("exit", res));
-  rl.close();
 });

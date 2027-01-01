@@ -574,6 +574,7 @@ function startBusy(action, label, fn, toastStart = "") {
     })
     .finally(() => {
       if (activeOp === op) activeOp = null;
+      if (action === "pull" || action === "recover") refreshIncompleteJournals();
       if (!op.cancelled) {
         state.busy = false;
         state.busyAction = "";
@@ -1222,9 +1223,8 @@ async function handleUiEvent(ev) {
         publishUI();
         return { handled: true };
       }
-      startBusy("recover", "正在安全校验并回滚未完成迁移...", async () => {
-        const res = recoverJournal(target.journalPath, { agyRoot: getAgyRoot() });
-        refreshIncompleteJournals();
+      startBusy("recover", "正在安全校验并回滚未完成迁移...", async (_progress, extra) => {
+        const res = await recoverJournal(target.journalPath, { agyRoot: getAgyRoot(), signal: extra.signal });
         setNotice("success", "已回滚未完成迁移", `会话 ${String(res.conversationId || "").slice(0, 8)} 已恢复`);
         addLog(`[恢复成功] 已回滚 ${target.journalPath}`);
       });

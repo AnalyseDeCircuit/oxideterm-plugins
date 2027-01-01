@@ -28,9 +28,9 @@ Rendered natively via OxideTerm's GPUI engine with zero third-party npm dependen
    - Snapshots source DBs safely via SQLite's online backup API (`backup()`).
    - Verifies archive checksums, truncation/EOF integrity, duplicate paths, quotas (`maxFileMb`, `maxTotalMb`, `maxFiles`), `PRAGMA integrity_check`, required tables, and `trajectory_meta.cascade_id === expected_id`.
    - Always extracts into a migration-exclusive staging dir (`~/.gemini/antigravity/pending_native_sync/`).
-   - Commits **only** when the target Antigravity client and background `language_server` are confirmed stopped with exclusive access held across the entire check→backup→commit/rollback critical section (cross-process `.agy_session_sync.lock`, Windows `CreateFileW(dwShareMode=0)` / Linux `fcntl.flock` + `/proc/*/fd` scan, SQLite `BEGIN EXCLUSIVE`, and pre-step stop re-checks); otherwise live DB, `-wal`/`-shm`, summaries, proto cache, annotations, brain, and sync progress remain untouched.
-   - **Write-ahead durable journal (`v2`)**: atomically persists (`fsync` + `rename`/`os.replace`) `journal.json` (`state: "intent"` → `"done"`, with backup `orig_sha256` verification) **before** each mutation. Hard-kill recovery detects incomplete journals, blocks new commits until rolled back, and reports missing/corrupted backups explicitly (`rollback_failed`).
-   - Offline apply and `--rollback` scripts enforce the exact same stop, lock, exclusivity, and backup checks, and refuse to apply if target files changed since staging (unless `--confirm-target-changed` is passed).
+   - Quit the destination client and background services first. The writer rechecks the target and overwrite consent under a migration lock, then keeps exclusive SQLite connections to the conversation and summary databases through backup, commit and rollback. SQLite handles committed WAL frames; the plugin does not replace open databases or copy SHM files. If the destination is busy, the transfer stays staged.
+   - **Write-ahead durable journal (`v3`)**: atomically persists (`fsync` + `rename`/`os.replace`) `journal.json` (`state: "intent"` → `"done"`, with backup `orig_sha256` verification) **before** each mutation. Hard-kill recovery detects incomplete journals, blocks new commits until rolled back, and reports missing/corrupted backups explicitly (`rollback_failed`).
+   - Offline apply and `--rollback` use the same writer. Review changed targets before using `--confirm-target-changed`. This option cannot grant overwrite permission or reuse a consumed transfer. Start a new import in either case.
    - Overwrite consent is strictly scoped to a single `(direction, targetKey, full_uuid, mode)` and resets on target/mode/view change, cancel, or completion. Supports optional custom title prefix (`[迁入]`).
 2. **No-Restart Handover Mode (strict scope + confirmation)**
    - Independent toggles for `includeArtifacts`, `includeUploads`, `includeRawTranscript` (default `false`), and `includeWorkspaceDocs` (default `false`, verified via `realpath` strictly inside `allowedWorkspaceRoots` / `remoteAllowedWorkspaceRoots`).
@@ -51,7 +51,8 @@ Rendered natively via OxideTerm's GPUI engine with zero third-party npm dependen
 
 - **OxideTerm**: `>= 2.6.0, < 3.0.0` (verified on `2.6.0` Windows x86-64)
 - **Local**: Node.js **`>= 22.16.0`** (or `>= 23.8.0`) for native SQLite backup mode; OpenSSH client (`ssh`)
-- **Remote**: Linux host with `python3` (built-in `sqlite3`)
+- **Native pull and local recovery**: Python 3.9+ with `sqlite3` (`python` on Windows, `python3` elsewhere). The plugin checks before downloading. Handover and outbound transfers do not require local Python.
+- **Remote**: Linux with Python 3.9+ (`python3`, with `sqlite3`). SSH uses a fixed, short command and streams the script and parameters through stdin to avoid the Windows command-line limit.
 - **Auth**: SSH key authentication (`BatchMode=yes`)
 
 ---

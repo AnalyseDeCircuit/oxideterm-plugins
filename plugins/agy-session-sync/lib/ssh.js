@@ -88,17 +88,31 @@ function buildSshArgs(host, opts = {}) {
   return args;
 }
 
+// Keep the command constant even on Windows. Read through the same buffered
+// stream as the importers so read-ahead never consumes the start of the tarball.
+const PYTHON_BOOTSTRAP = [
+  "import sys,struct,base64",
+  "s=sys.stdin.buffer",
+  "n,m=struct.unpack('>II',s.read(8))",
+  "src=s.read(n)",
+  "args=s.read(m)",
+  "sys.exit('truncated request') if len(src)!=n or len(args)!=m else None",
+  "sys.argv=['remote']+([base64.b64encode(args).decode('ascii')] if m else [])",
+  "exec(compile(src,'<remote>','exec'),{'__name__':'__main__'})",
+].join(";");
+
 function buildRemotePythonCommand(script, params = null) {
-  const scriptB64 = Buffer.from(script, "utf8").toString("base64");
-  if (params !== null && params !== undefined) {
-    const paramB64 = Buffer.from(JSON.stringify(params), "utf8").toString("base64");
-    return `python3 -c "import base64, sys; sys.argv=['remote', '${paramB64}']; exec(base64.b64decode('${scriptB64}').decode('utf-8'))"`;
-  }
-  return `python3 -c "import base64; exec(base64.b64decode('${scriptB64}').decode('utf-8'))"`;
+  const src = Buffer.from(script, "utf8");
+  const args = Buffer.from(params == null ? "" : JSON.stringify(params), "utf8");
+  const sizes = Buffer.alloc(8);
+  sizes.writeUInt32BE(src.length, 0);
+  sizes.writeUInt32BE(args.length, 4);
+  return { command: `python3 -I -X utf8 -c "${PYTHON_BOOTSTRAP}"`, prefix: Buffer.concat([sizes, src, args]) };
 }
 
 function runProcessWithOutput(command, args, opts = {}) {
   const {
+    stdinPrefix = null,
     stdinBuf = null,
     stdinFile = "",
     stdoutFile = "",
@@ -268,6 +282,7 @@ function runProcessWithOutput(command, args, opts = {}) {
     child.stdin.on("error", () => {
       // Ignore EPIPE when remote ssh exits early.
     });
+    if (stdinPrefix) child.stdin.write(stdinPrefix);
     if (stdinFile) {
       stdinReadStream = fs.createReadStream(stdinFile);
       stdinReadStream.on("error", (err) => {
@@ -300,9 +315,10 @@ function runRemotePython(host, script, opts = {}) {
     return Promise.reject(new Error("操作已取消。"));
   }
 
-  const cmd = buildRemotePythonCommand(script, params);
-  const sshArgs = [...buildSshArgs(host, { identityFile, strictHostKey }), cmd];
+  const { command, prefix } = buildRemotePythonCommand(script, params);
+  const sshArgs = ["-T", ...buildSshArgs(host, { identityFile, strictHostKey }), command];
   return runProcessWithOutput("ssh", sshArgs, {
+    stdinPrefix: prefix,
     stdinBuf,
     stdinFile,
     stdoutFile,

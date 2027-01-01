@@ -28,9 +28,9 @@
   1. **原生完整对话（需 Node.js `>= 22.16.0` / `>= 23.8.0`）**：
      - 源端使用 SQLite 官方在线备份 API（`backup()`）安全快照 `conversations/<id>.db`，并打包完整 `brain/`（必须完整，超出单文件/总大小/文件数上限时直接停止并提示）与 `annotations/<id>.pbtxt`。
      - **目标端安全暂存与恢复**：先校验归档校验和、截断、重复路径与配额，核对包内 UUID 与目标 UUID、`PRAGMA integrity_check`、必要表结构与 `trajectory_meta.cascade_id` 一致性，写入本次迁移**独占暂存目录**（`~/.gemini/antigravity/pending_native_sync/`）。
-     - **仅当目标客户端及后台服务已完全退出且可独占文件时才提交**（跨进程 `.agy_session_sync.lock` 全程持有 + Windows `CreateFileW(dwShareMode=0)` / Linux `fcntl.flock` 与 `/proc/*/fd` 句柄扫描 + SQLite `BEGIN EXCLUSIVE` + 每步前复检停机）；若目标仍在运行或无法确认独占，**正式库、`-wal`/`-shm`、索引、注解、`brain` 与同步进度全部不动**，并生成执行同等安全校验与回滚逻辑的离线应用脚本（支持 `--rollback`，且 `--rollback` 同样须通过停机与独占锁校验）。
+     - 退出目标客户端和后台服务后才能写入。插件在迁移锁内复核目标和覆盖授权，使用同一组 SQLite 独占连接备份、写入及回滚会话库和摘要库。SQLite 负责恢复 WAL 中已提交的内容，不直接替换活动数据库或复制 SHM。无法独占时仅暂存。
      - **Write-ahead 原子恢复日志**：每次替换/删除目标文件**之前**先以 `fsync + rename/os.replace` 持久化 `journal.json`（`state: "intent"` / `"done"`，含备份 `orig_sha256` 校验）；强杀进程重启后可识别未完成迁移并在恢复前阻断新提交，备份缺失或损坏时明确报错（`rollback_failed`）。
-     - 覆盖授权严格限定至单次「方向 + 主机 + 完整会话 ID + 模式」，切换目标/模式/取消/完成后自动失效；离线应用若检测到目标相对暂存时已变化，拒绝写入（需 `--confirm-target-changed`）。
+     - 覆盖授权只适用于这一次传输的方向、主机、完整会话 ID 和模式。目标变化时，离线脚本会停止。核对差异后可加 `--confirm-target-changed`，但该参数不能代替覆盖授权；未授权覆盖或已使用的暂存包需重新导入。
      - 跨系统（Linux ↔ Windows）不存在原 `project_id` 时自动归入 `outside-of-project`，支持可选自定义迁入前缀（默认 `[迁入]`）。
   2. **新建续聊（交接模式，免重启）**：
      - 支持**精简摘要**与**完整日志摘要**两种导出；
@@ -59,7 +59,8 @@
 
 - **OxideTerm**：`>= 2.6.0, < 3.0.0`（已实测 `2.6.0` Windows x86-64）
 - **本机**：Node.js **`>= 22.16.0`**（或 `>= 23.8.0`；更低版本会自动禁用原生模式，仅保留交接模式）、OpenSSH 客户端（`ssh`）
-- **远端**：Linux 主机，`python3`（内置 `sqlite3`）
+- **原生拉回及本机恢复**：本机需安装 Python 3.9+（含 `sqlite3`），Windows 使用 `python`，其他平台使用 `python3`。插件会在拉回前检查；交接模式和向远端发送不需要本机 Python。
+- **远端**：Linux 主机，`python3` 3.9+（含 `sqlite3`）。SSH 使用固定短命令，脚本和参数通过标准输入传输，不受 Windows 命令行长度限制。
 - **认证**：SSH 密钥免密认证（`BatchMode=yes`），建议提前在 `known_hosts` 信任目标主机
 
 ---
